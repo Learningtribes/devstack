@@ -11,6 +11,7 @@ import time
 
 import core
 from core import APP_ROOT, APP_SOURCE, docker_exec, environment, load_config
+import certs
 import discovery
 import xqueue
 
@@ -65,12 +66,13 @@ def command(config, system):
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--config', required=True, type=Path)
-    parser.add_argument('system', choices=['lms', 'cms', 'discovery', 'xqueue'])
+    parser.add_argument('system', choices=['lms', 'cms', 'discovery', 'xqueue', 'certs'])
     args = parser.parse_args()
     config = load_config(args.config)
-    if args.system in ('discovery', 'xqueue'):
-        # Both own their container, venv and env file; the Platform shell setup does not apply.
-        argv = (discovery if args.system == 'discovery' else xqueue).shell_argv(config)
+    sidecar = {'discovery': discovery, 'xqueue': xqueue, 'certs': certs}.get(args.system)
+    if sidecar is not None:
+        # Each owns its container, venv and settings; the Platform shell setup does not apply.
+        argv = sidecar.shell_argv(config)
         os.execvp(argv[0], argv)
     ensure_test_mongo(config)
     ensure_npx(config)

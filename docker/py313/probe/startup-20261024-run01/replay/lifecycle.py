@@ -52,7 +52,8 @@ def sidecars(config):
     newer checkout can add a sidecar without changing this file.
     """
     enabled = []
-    for key, module_name in (('discovery_repo', 'discovery'), ('xqueue_repo', 'xqueue')):
+    for key, module_name in (('discovery_repo', 'discovery'), ('xqueue_repo', 'xqueue'),
+                             ('certs_repo', 'certs')):
         if key not in config:
             continue
         try:

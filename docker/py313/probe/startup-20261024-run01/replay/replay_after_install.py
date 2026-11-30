@@ -3,7 +3,8 @@ import argparse
 from pathlib import Path
 import sys
 from core import (APP_PYTHON, STARTUP_REL, capture, discovery_enabled, docker_exec, load_config, manage, ownership,
-                  shell, xqueue_enabled)
+                  certs_enabled, shell, xqueue_enabled)
+import certs
 import discovery
 import xqueue
 
@@ -63,6 +64,9 @@ def main():
             discovery.services(config)
         if xqueue_enabled(config):
             xqueue.services(config)
+        if certs_enabled(config):
+            # Order matters: the agent logs in to XQueue and polls it, so XQueue has to be answering.
+            certs.services(config)
     print('PASS', args.phase, config['run_id'], '; business acceptance is separate')
 
 

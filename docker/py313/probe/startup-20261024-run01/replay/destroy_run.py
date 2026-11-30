@@ -15,6 +15,7 @@ import subprocess
 
 from core import SERVICES, config_hash, load_config
 from http_client import run_root
+import certs
 import discovery
 import xqueue
 
@@ -47,7 +48,7 @@ def plan(config):
     containers = [config['runtime_container'], *(config['services'][name]['container'] for name in SERVICES)]
     volumes = [config['runtime_volume'], *(record['volume'] for record in config['services'].values()
                                            if 'volume' in record)]
-    for module in (discovery, xqueue):
+    for module in (discovery, xqueue, certs):
         extra_containers, extra_volumes = module.destroy_plan(config)
         containers += extra_containers
         volumes += extra_volumes
@@ -109,7 +110,7 @@ def purge(config, config_path):
     for key in ('secret_env', 'credentials_file', 'jwt_file'):
         Path(config[key]).unlink(missing_ok=True)
     # Discovery's mounted env file sits beside secret_env; remove it so the private directory can be dropped.
-    for name in ('discovery.env', 'xqueue.env'):
+    for name in ('discovery.env', 'xqueue.env', 'certs-env.json', 'certs-auth.json'):
         Path(config['secret_env']).parent.joinpath(name).unlink(missing_ok=True)
     for name in ARTIFACTS:
         (root / name).unlink(missing_ok=True)

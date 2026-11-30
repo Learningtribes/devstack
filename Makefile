@@ -26,6 +26,7 @@ BRINGUP_RUNS_ROOT ?= $(HOME)/workspace/hawthorn/py313-runs
 BRINGUP_CONFIG ?= $(BRINGUP_RUNS_ROOT)/$(BRINGUP_DEV_RUN_ID)/config.json
 DISCOVERY_IMAGE ?= ltdps/discovery:py313-local
 XQUEUE_IMAGE ?= ltdps/xqueue:py313-local
+CERTS_IMAGE ?= ltdps/certs:py313-local
 export BRINGUP_RUNS_ROOT
 define py313_require_config
 	@test -f "$(BRINGUP_CONFIG)" || { echo "No environment at $(BRINGUP_CONFIG); create it with: make py313-dev-up" >&2; exit 1; }
@@ -36,7 +37,7 @@ define py313_shell
 endef
 define py313_require_new_run
 	@test -n "$(RUN_ID)" -a -n "$(LMS_PORT)" -a -n "$(CMS_PORT)" -a -n "$(PLATFORM_REPO)" -a -n "$(THEME_REPO)" || { \
-	  echo "RUN_ID, LMS_PORT, CMS_PORT, PLATFORM_REPO and THEME_REPO (a triboo-theme checkout) are required (optional: PLATFORM_COMMIT DEVSTACK_REPO DEVSTACK_COMMIT RUN_ROOT SUBNET RUNTIME_IMAGE DISCOVERY_REPO DISCOVERY_IMAGE DISCOVERY_PORT XQUEUE_REPO XQUEUE_IMAGE XQUEUE_PORT)" >&2; exit 1; }
+	  echo "RUN_ID, LMS_PORT, CMS_PORT, PLATFORM_REPO and THEME_REPO (a triboo-theme checkout) are required (optional: PLATFORM_COMMIT DEVSTACK_REPO DEVSTACK_COMMIT RUN_ROOT SUBNET RUNTIME_IMAGE DISCOVERY_REPO DISCOVERY_IMAGE DISCOVERY_PORT XQUEUE_REPO XQUEUE_IMAGE XQUEUE_PORT CERTS_REPO CERTS_IMAGE CERTS_PORT CERTS_KEY_ID)" >&2; exit 1; }
 endef
 BRINGUP_NEW_RUN_ARGS = --run-id "$(RUN_ID)" --lms-port "$(LMS_PORT)" --cms-port "$(CMS_PORT)" \
   --platform-repo "$(PLATFORM_REPO)" $(if $(PLATFORM_COMMIT),--platform-commit "$(PLATFORM_COMMIT)") \
@@ -49,7 +50,11 @@ BRINGUP_NEW_RUN_ARGS = --run-id "$(RUN_ID)" --lms-port "$(LMS_PORT)" --cms-port 
   $(if $(DISCOVERY_PORT),--discovery-port "$(DISCOVERY_PORT)") \
   $(if $(XQUEUE_REPO),--xqueue-repo "$(XQUEUE_REPO)") \
   $(if $(XQUEUE_IMAGE),--xqueue-image "$(XQUEUE_IMAGE)") \
-  $(if $(XQUEUE_PORT),--xqueue-port "$(XQUEUE_PORT)")
+  $(if $(XQUEUE_PORT),--xqueue-port "$(XQUEUE_PORT)") \
+  $(if $(CERTS_REPO),--certs-repo "$(CERTS_REPO)") \
+  $(if $(CERTS_IMAGE),--certs-image "$(CERTS_IMAGE)") \
+  $(if $(CERTS_PORT),--certs-port "$(CERTS_PORT)") \
+  $(if $(CERTS_KEY_ID),--certs-key-id "$(CERTS_KEY_ID)")
 
 include *.mk
 
@@ -261,6 +266,30 @@ py313-test-xqueue: ## Run the XQueue pytest suite against the run's MySQL (SELEC
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/xqueue.py --config "$(BRINGUP_CONFIG)" test $(SELECTORS)
 
+py313-build-certs: ## Build the certificates-agent image locally (CERTS_REPO=<checkout>; DEBIAN_MIRROR/DEBIAN_SECURITY_MIRROR override the Dockerfile defaults)
+	@test -n "$(CERTS_REPO)" || { echo "set CERTS_REPO to an edx-certificates checkout" >&2; exit 2; }
+	@test -f "$(CERTS_REPO)/ci/py313/Dockerfile" || { echo "no ci/py313/Dockerfile in $(CERTS_REPO)" >&2; exit 2; }
+	docker build -f "$(CERTS_REPO)/ci/py313/Dockerfile" -t "$(CERTS_IMAGE)" \
+	  $(if $(DEBIAN_MIRROR),--build-arg DEBIAN_MIRROR="$(DEBIAN_MIRROR)") \
+	  $(if $(DEBIAN_SECURITY_MIRROR),--build-arg DEBIAN_SECURITY_MIRROR="$(DEBIAN_SECURITY_MIRROR)") \
+	  "$(CERTS_REPO)"
+
+py313-shell-certs: ## Open a shell in the run's certificates-agent container (no arguments)
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/shell.py --config "$(BRINGUP_CONFIG)" certs
+
+py313-status-certs: ## Show the run's certificates container, its agent loop and the download server
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/certs.py --config "$(BRINGUP_CONFIG)" status
+
+py313-check-certs: ## Import the agent on Python 3.13 with this run's settings
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/certs.py --config "$(BRINGUP_CONFIG)" check
+
+py313-test-certs: ## Run the certificates-agent pytest suite (SELECTORS="<paths>" to narrow)
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/certs.py --config "$(BRINGUP_CONFIG)" test $(SELECTORS)
+
 py313-new-run: ## Create a new Python 3.13 run directory and config; prints the config path (RUN_ID LMS_PORT CMS_PORT PLATFORM_REPO)
 	$(py313_require_new_run)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)
@@ -275,7 +304,7 @@ py313-dev-up: LMS_PORT ?= 18000
 py313-dev-up: CMS_PORT ?= 18010
 py313-dev-up: PLATFORM_REPO ?= $(DEVSTACK_WORKSPACE)/platform
 py313-dev-up: THEME_REPO ?= $(wildcard $(DEVSTACK_WORKSPACE)/src/themes/hawthorn)
-py313-dev-up: ## Create the fixed development environment (dev313, LMS 18000, Studio 18010): the sibling platform checkout is bind-mounted read-write, not copied; THEME_REPO=<theme checkout> (default ../src/themes/hawthorn if present) is mounted as theme hawthorn; a missing discovery or xqueue image is built from DISCOVERY_REPO / XQUEUE_REPO
+py313-dev-up: ## Create the fixed development environment (dev313, LMS 18000, Studio 18010): the sibling platform checkout is bind-mounted read-write, not copied; THEME_REPO=<theme checkout> (default ../src/themes/hawthorn if present) is mounted as theme hawthorn; a missing discovery, xqueue or certs image is built from DISCOVERY_REPO / XQUEUE_REPO / CERTS_REPO
 	@if [ -n "$(DISCOVERY_REPO)" ]; then \
 	  case "$(DISCOVERY_IMAGE)" in \
 	    *@sha256:*) echo "discovery: $(DISCOVERY_IMAGE) is a published digest; preflight pulls it" ;; \
@@ -303,11 +332,26 @@ py313-dev-up: ## Create the fixed development environment (dev313, LMS 18000, St
 	       fi ;; \
 	  esac; \
 	fi
+	@if [ -n "$(CERTS_REPO)" ]; then \
+	  case "$(CERTS_IMAGE)" in \
+	    *@sha256:*) echo "certs: $(CERTS_IMAGE) is a published digest; preflight pulls it" ;; \
+	    *) if docker image inspect "$(CERTS_IMAGE)" >/dev/null 2>&1; then \
+	         echo "certs: image $(CERTS_IMAGE) already present"; \
+	       else \
+	         echo "certs: image $(CERTS_IMAGE) is missing; building it from $(CERTS_REPO)"; \
+	         $(MAKE) py313-build-certs CERTS_REPO="$(CERTS_REPO)" CERTS_IMAGE="$(CERTS_IMAGE)" \
+	           $(if $(DEBIAN_MIRROR),DEBIAN_MIRROR="$(DEBIAN_MIRROR)") \
+	           $(if $(DEBIAN_SECURITY_MIRROR),DEBIAN_SECURITY_MIRROR="$(DEBIAN_SECURITY_MIRROR)") || exit 1; \
+	       fi ;; \
+	  esac; \
+	fi
 	$(MAKE) py313-up LIVE_PLATFORM=1 RUN_ID="$(RUN_ID)" LMS_PORT="$(LMS_PORT)" CMS_PORT="$(CMS_PORT)" PLATFORM_REPO="$(PLATFORM_REPO)" THEME_REPO="$(THEME_REPO)" \
 	  $(if $(DISCOVERY_REPO),DISCOVERY_REPO="$(DISCOVERY_REPO)") $(if $(DISCOVERY_IMAGE),DISCOVERY_IMAGE="$(DISCOVERY_IMAGE)") \
 	  $(if $(DISCOVERY_PORT),DISCOVERY_PORT="$(DISCOVERY_PORT)") \
 	  $(if $(XQUEUE_REPO),XQUEUE_REPO="$(XQUEUE_REPO)") $(if $(XQUEUE_IMAGE),XQUEUE_IMAGE="$(XQUEUE_IMAGE)") \
-	  $(if $(XQUEUE_PORT),XQUEUE_PORT="$(XQUEUE_PORT)")
+	  $(if $(XQUEUE_PORT),XQUEUE_PORT="$(XQUEUE_PORT)") \
+	  $(if $(CERTS_REPO),CERTS_REPO="$(CERTS_REPO)") $(if $(CERTS_IMAGE),CERTS_IMAGE="$(CERTS_IMAGE)") \
+	  $(if $(CERTS_PORT),CERTS_PORT="$(CERTS_PORT)") $(if $(CERTS_KEY_ID),CERTS_KEY_ID="$(CERTS_KEY_ID)")
 
 py313-restart: ## Restart LMS and Studio of the development environment so they pick up code changes
 	$(py313_require_config)

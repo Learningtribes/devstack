@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 import subprocess
 
-from core import (SERVICES, discovery_enabled, discovery_url, load_config, xqueue_enabled, xqueue_url)
+from core import (SERVICES, certs_enabled, certs_url, discovery_enabled, discovery_url, load_config,
+                  xqueue_enabled, xqueue_url)
 from http_client import base_urls, heartbeat
+import certs
 import discovery
 import xqueue
 
@@ -42,11 +44,17 @@ def collect(config):
         row, _ = xqueue.status(config)
         # XQueue has no /health/ endpoint, so the harness records no health status for it.
         rows.append({'name': row['name'], 'state': row['state'], 'health': None, 'ports': row['ports']})
+    if certs_enabled(config):
+        row, _ = certs.status(config)
+        rows.append({'name': row['name'], 'state': row['state'], 'health': 'agent=' + row['agent'],
+                     'ports': row['ports']})
     heartbeats = {system: heartbeat(url) for system, url in base_urls(config).items()}
     if discovery_enabled(config):
         heartbeats['discovery'] = discovery.http_status(discovery_url(config))
     if xqueue_enabled(config):
         heartbeats['xqueue'] = xqueue.http_status(xqueue_url(config))
+    if certs_enabled(config):
+        heartbeats['certs'] = certs.http_status(certs_url(config) + '/')
     return rows, heartbeats
 
 
@@ -69,6 +77,8 @@ def main():
         print('DISCOVERY %s/health/ -> %s' % (discovery_url(config), heartbeats['discovery']))
     if xqueue_enabled(config):
         print('XQUEUE %s/xqueue/status/ -> %s' % (xqueue_url(config), heartbeats['xqueue']))
+    if certs_enabled(config):
+        print('CERTS  %s/ -> %s' % (certs_url(config), heartbeats['certs']))
     raise SystemExit(0 if healthy(rows, heartbeats) else 1)
 
 

@@ -36,14 +36,15 @@ import urllib.request
 from pathlib import Path
 
 from core import (XQUEUE_ALIAS, XQUEUE_APP_ROOT, XQUEUE_ENV_MOUNT, XQUEUE_LOCK,
-                  XQUEUE_LOG_DIR, XQUEUE_MOUNT, XQUEUE_PYTHON, XQUEUE_SETTINGS, XQUEUE_TEST_LOCK,
+                  XQUEUE_LOG_DIR, XQUEUE_MOUNT, XQUEUE_PYTHON, XQUEUE_RUNSERVER_PORT, XQUEUE_SETTINGS,
+                  XQUEUE_TEST_LOCK,
                   XQUEUE_TEST_SETTINGS, XQUEUE_VENV,
                   capture, config_hash, environment, fail, load_config, ownership, require_protected,
                   secret_values, xqueue_django_users, xqueue_enabled, xqueue_environment, xqueue_names,
                   xqueue_test_database, xqueue_url)
 
 LABEL = 'py313.replay.config'
-RUNSERVER_PORT = 8000
+RUNSERVER_PORT = XQUEUE_RUNSERVER_PORT
 HEALTH_PATH = '/xqueue/status/'
 HEALTH_TIMEOUT = 180
 
