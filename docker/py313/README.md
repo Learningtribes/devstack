@@ -197,3 +197,62 @@ It stays in the discovery repository because every builder here archives its own
 Moving it here would mean archiving a different repository from the one the script lives in,
 which breaks the clean-tree guarantee that makes the build reproducible, and would make a
 discovery release depend on a Devstack checkout.
+
+## Optional: XQueue sidecar
+
+`mode: "py313, optional"`. A run with `xqueue_repo` also gets one XQueue container on the
+same network, which is what the certificates pipeline posts its generation requests to. It
+reuses that run's MySQL (its own database) and takes no cache, because `xqueue/settings.py`
+declares no `CACHES`; enabling it costs one container and no extra infrastructure. Runs
+created without `xqueue_repo` keep their config hash and are unaffected.
+
+```sh
+make py313-build-xqueue XQUEUE_REPO=/path/to/xqueue
+make py313-dev-up ... XQUEUE_REPO=/path/to/xqueue \
+  XQUEUE_IMAGE=ltdps/xqueue:py313-local XQUEUE_PORT=18382
+```
+
+`py313-dev-up` builds a **missing tag** itself, from `XQUEUE_REPO`, exactly as it does for
+discovery. A `XQUEUE_IMAGE` given as `repo@sha256:<digest>` is never built: it is a published
+reference, pulled by `preflight`.
+
+`py313-start` / `py313-stop` / `py313-restart` / `py313-destroy` cover XQueue automatically:
+`lifecycle.py` enumerates it when the config carries `xqueue_repo`. The XQueue-only commands
+are `py313-shell-xqueue`, `py313-status-xqueue`, `py313-update-db-xqueue`,
+`py313-check-xqueue` and `py313-test-xqueue` (`SELECTORS="<paths>"` narrows the last one).
+
+| Item | Value | Why |
+| --- | --- | --- |
+| Container / volume / database | `<run>-xqueue`, `<run>-xqueue-data`, `xqueue_<run-id>` | Every name carries `run_id`, so `destroy_run.py` removes exactly what this run owns |
+| Loopback port | 18382 (discovery is 18381) | Config validation rejects a collision with `lms_port`, `cms_port` or `discovery_port` |
+| Network alias | `xqueue` | The LMS addresses it by hostname; an LMS already pointed at an upstream devstack needs no change |
+| Settings module | `xqueue.py313` (new, in the XQueue repository) | `xqueue.production` requires a YAML file named by `XQUEUE_CFG`; `xqueue.test_settings` hardcodes `USERS = {"test_user": ...}`, so `manage.py update_users` would ignore the account this run creates |
+| Account | one Django user `lms` | The LMS posts with it (`XQUEUE_INTERFACE.django_auth`) and the certificate agent pulls with it (`QUEUE_USER` defaults to `lms`). The password is derived from the run's startup secret (`core.xqueue_django_users`), so a committed config file carries no credential |
+| Queues | `certificates`, `test-pull` | The pull queues the production role declares; `certificates` is what the platform's `CERT_QUEUE` names. An empty `XQUEUES` makes every submission fail with "Queue not found" |
+| Health | `/xqueue/status/` returns 200 | XQueue has no `/health/` endpoint, and adding one would mean changing the application for the harness |
+| Test database | `xqueue_<run-id>_test`, granted up front, pinned through `DB_TEST_NAME` | Django's runner would otherwise create `test_<name>`, and the application account holds no global `CREATE` |
+
+The container layout matches the production role: code at `/edx/app/xqueue/xqueue`, venv at
+`/edx/app/xqueue/venvs/xqueue`. That is not cosmetic — `settings.py` computes
+`ENV_ROOT = REPO_PATH.parent` and configures a rotating file handler on `<ENV_ROOT>/log` at
+import time, so the checkout has to sit *inside* the app root for the log path to match the
+directory the image creates. The app root is a volume and therefore starts empty, so
+`install()` creates the log directory before any command runs.
+
+### Merge order with the XQueue repository
+
+Two halves, as with discovery:
+
+| Change | Lives in |
+| --- | --- |
+| `xqueue/py313.py` (the settings module), `DB_TEST_NAME` and `XQUEUE_LOG_DIR` in `test_settings.py` | the XQueue repository |
+| `core.XQUEUE_SETTINGS` / `XQUEUE_TEST_SETTINGS`, the environment file and `xqueue.py` | this repository |
+
+Neither half works alone: this sidecar sets `DJANGO_SETTINGS_MODULE=xqueue.py313`, so a run
+created before that module exists fails at `schema`.
+
+### Not covered here
+
+The sidecar proves the code runs on Python 3.13 and that the queue round trip works. It does
+not stand in for production: MySQL 5.7 -> 8.4 behaviour on the real tables, the five-second
+callback timeout, S3 and the production GPG keyring all need their own environment.
