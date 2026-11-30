@@ -36,7 +36,8 @@ import urllib.request
 from pathlib import Path
 
 from core import (XQUEUE_ALIAS, XQUEUE_APP_ROOT, XQUEUE_ENV_MOUNT, XQUEUE_LOCK,
-                  XQUEUE_LOG_DIR, XQUEUE_MOUNT, XQUEUE_PYTHON, XQUEUE_SETTINGS, XQUEUE_TEST_LOCK, XQUEUE_VENV,
+                  XQUEUE_LOG_DIR, XQUEUE_MOUNT, XQUEUE_PYTHON, XQUEUE_SETTINGS, XQUEUE_TEST_LOCK,
+                  XQUEUE_TEST_SETTINGS, XQUEUE_VENV,
                   capture, config_hash, environment, fail, load_config, ownership, require_protected,
                   secret_values, xqueue_django_users, xqueue_enabled, xqueue_environment, xqueue_names,
                   xqueue_test_database, xqueue_url)
@@ -229,7 +230,7 @@ def test(config, selectors=(), *, label='test-xqueue', evidence=True):
     command = ('set -a; . %s; set +a; export %s; exec "$@"' % (XQUEUE_ENV_MOUNT, assignment))
     argv = exec_argv(config, 'sh', '-c', command, 'sh',
                      XQUEUE_PYTHON, '-m', 'pytest', '-p', 'no:cacheprovider',
-                     '--ds=' + XQUEUE_SETTINGS, *selectors)
+                     '--ds=' + XQUEUE_TEST_SETTINGS, *selectors)
     if evidence:
         capture(config, label, argv)
         return
@@ -292,6 +293,9 @@ def restart(config, timeout=HEALTH_TIMEOUT):
     """Restart the XQueue container and re-dispatch the HTTP process after code changes."""
     define(config)
     ownership(config)
+    # The container's bind mount names this path, so a removed file makes `docker restart`
+    # fail outright; rewriting it is idempotent and keeps the mount satisfiable.
+    write_env_file(config)
     subprocess.run(['docker', 'restart', paths(config)['container']], check=True, stdout=subprocess.DEVNULL)
     return start_http(config)
 

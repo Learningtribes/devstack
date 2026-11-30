@@ -89,6 +89,7 @@ XQUEUE_MOUNT = XQUEUE_APP_ROOT + '/xqueue'
 XQUEUE_VENV = XQUEUE_APP_ROOT + '/venvs/xqueue'
 XQUEUE_PYTHON = XQUEUE_VENV + '/bin/python'
 XQUEUE_SETTINGS = 'xqueue.py313'
+XQUEUE_TEST_SETTINGS = 'xqueue.test_settings'
 XQUEUE_LOCK = 'requirements/py313/local.txt'
 XQUEUE_TEST_LOCK = 'requirements/py313/test.txt'
 XQUEUE_TEST_DATABASE_SUFFIX = '_test'
@@ -99,6 +100,11 @@ XQUEUE_ENV_MOUNT = '/private/xqueue.env'
 # The base settings module already writes to ENV_ROOT/log, i.e. this exact directory, and it
 # lives in the venv volume so logs survive a container restart.
 XQUEUE_LOG_DIR = XQUEUE_APP_ROOT + '/log'
+# Pull queues this run accepts; `None` means the result is posted back to the submission's
+# `lms_callback_url` instead of being fetched by an external grader. The production role
+# declares exactly these (`XQUEUE_QUEUES` in the configuration repo), with `certificates` the
+# one the LMS posts every generation request to (`CERT_QUEUE`).
+XQUEUE_QUEUES = {'certificates': None, 'test-pull': None}
 OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database',
             'xqueue_repo', 'xqueue_image', 'xqueue_port', 'xqueue_database'}
 REQUIRED = {'run_id', 'evidence_dir', 'export_dir', 'platform_repo', 'platform_commit',
@@ -522,7 +528,7 @@ def xqueue_environment(config):
         # XQueue's own login, used by the LMS when it posts a submission. One entry, matching the
         # production role default; `manage.py update_users` reads this JSON blob.
         'USERS': '{"lms":"%s"}' % users['lms'],
-        'XQUEUES': '{}',
+        'XQUEUES': json.dumps(XQUEUE_QUEUES),
         # `test_settings` would otherwise rotate its log into the bind-mounted checkout.
         'XQUEUE_LOG_DIR': XQUEUE_LOG_DIR,
     }
