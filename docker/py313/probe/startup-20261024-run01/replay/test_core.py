@@ -21,7 +21,8 @@ from core import (APP_ROOT, SECRET_KEYS, SERVICES, capture, check_conflicts, che
                   discovery_enabled, discovery_environment, discovery_lms_domain, discovery_names,
                   discovery_oidc_credentials, discovery_test_database, lms_jwt_audience, lms_jwt_issuer,
                   docker_exec, xqueue_django_users, xqueue_enabled, xqueue_environment, xqueue_names,
-                  xqueue_test_database, certs_auth, certs_enabled, certs_environment, certs_names, certs_url)
+                  xqueue_test_database, certs_auth, certs_enabled, certs_environment, certs_names, certs_url,
+                  CERTS_TEMPLATE_DIR)
 import certs
 import discovery
 import xqueue
@@ -191,6 +192,20 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(certs.destroy_plan(loaded), (['run44-certs'], ['run44-certs-data']))
         # No bucket in a local run: the agent publishes into a directory something must serve.
         self.assertEqual(certs.destroy_plan(loaded), (['run44-certs'], ['run44-certs-data']))
+
+    def test_certs_settings_land_in_the_file_settings_py_actually_reads(self):
+        """`CERT_TEMPLATE_DIR` is read from auth.json, not env.json. Putting it in the wrong file
+        silently leaves the compiled-in platform path in force, which fails at render time."""
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.config['certs_repo'] = str(self.root / 'certs')
+        self.config['certs_image'] = 'ltdps/certs:py313-local'
+        self.write()
+        loaded = load_config(self.path)
+        self.assertNotIn('CERT_TEMPLATE_DIR', certs_environment(loaded))
+        self.assertEqual(certs_auth(loaded)['CERT_TEMPLATE_DIR'], CERTS_TEMPLATE_DIR)
+        # The account is in the auth file because that is where settings.py reads it.
+        self.assertEqual(certs_auth(loaded)['QUEUE_USER'], 'lms')
 
     def test_certs_publishes_the_url_it_records_on_every_certificate(self):
         """`download_url` is built from CERT_DOWNLOAD_URL, so the published port has to match it."""

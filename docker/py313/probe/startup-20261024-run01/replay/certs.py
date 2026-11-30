@@ -32,9 +32,11 @@ from pathlib import Path
 
 from core import (CERTS_APP_ROOT, CERTS_AUTH_PATH, CERTS_DOWNLOAD_PORT, CERTS_ENV_PATH, CERTS_GPG_DIR,
                   CERTS_LOG_DIR, CERTS_MOUNT, CERTS_PYTHON, CERTS_QUEUE_NAME, CERTS_REQUIREMENTS,
-                  CERTS_TEST_REQUIREMENTS, CERTS_VENV, CERTS_WEB_ROOT, capture, certs_auth, certs_enabled,
-                  certs_environment, certs_names, certs_url, config_hash, environment, fail, load_config,
-                  ownership, require_protected)
+                  CERTS_TEMPLATE_DIR, CERTS_TEMPLATE_SOURCE, CERTS_TEST_REQUIREMENTS, CERTS_VENV,
+                  CERTS_WEB_ROOT, LMS_RUNSERVER_PORT, LMS_TLS_CERT_DIR, LMS_TLS_PORT, LMS_TLS_PROXY,
+                  capture, certs_auth,
+                  certs_enabled, certs_environment, certs_names, certs_url, config_hash, docker_exec,
+                  environment, fail, load_config, ownership, require_protected)
 
 LABEL = 'py313.replay.config'
 HEALTH_TIMEOUT = 120
@@ -52,7 +54,12 @@ def paths(config):
     names = certs_names(config)
     private = Path(config['secret_env']).parent
     return {'container': names['container'], 'volume': names['volume'],
-            'env_file': private / 'certs-env.json', 'auth_file': private / 'certs-auth.json'}
+            'env_file': private / 'certs-env.json', 'auth_file': private / 'certs-auth.json',
+            # Run state rather than configuration: the fingerprint of whichever key the keyring
+            # happens to hold. Kept out of the config file so enabling the sidecar cannot move the
+            # config hash, and out of env.json because env.json is rebuilt from the config on every
+            # create and restart, which would drop it.
+            'key_file': private / 'certs-key-id'}
 
 
 def write_json_file(target, payload):
@@ -69,10 +76,21 @@ def write_json_file(target, payload):
     return require_protected(target)
 
 
+def key_id(config):
+    """The signing key this run uses, or '' before one exists."""
+    recorded = paths(config)['key_file']
+    if recorded.is_file():
+        return recorded.read_text().strip()
+    return ''
+
+
 def write_settings(config):
     """Materialise env.json and auth.json beside the run's other secrets."""
     places = paths(config)
-    write_json_file(places['env_file'], certs_environment(config))
+    environment_payload = certs_environment(config)
+    if key_id(config):
+        environment_payload['CERT_KEY_ID'] = key_id(config)
+    write_json_file(places['env_file'], environment_payload)
     write_json_file(places['auth_file'], certs_auth(config))
     return places
 
@@ -104,7 +122,21 @@ def create(config):
         # settings.py reads both from ENV_ROOT (= the app root), never from a variable.
         '--mount', 'type=bind,src=%s,dst=%s,readonly' % (places['env_file'], CERTS_ENV_PATH),
         '--mount', 'type=bind,src=%s,dst=%s,readonly' % (places['auth_file'], CERTS_AUTH_PATH),
+        # The theme PDF the renderer overlays. Read-only: nothing here writes to the platform tree.
+        '--mount', 'type=bind,src=%s,dst=%s,readonly' % (template_source(config), CERTS_TEMPLATE_DIR),
         config['certs_image'], 'sleep', 'infinity'])
+
+
+def template_source(config):
+    """The directory that supplies `certificate-template.pdf`.
+
+    The run's exported platform always carries one, so the agent never depends on a theme that may or
+    may not ship certificates.
+    """
+    source = Path(config['export_dir']) / 'platform' / CERTS_TEMPLATE_SOURCE
+    if not (source / 'certificate-template.pdf').is_file():
+        fail('No certificate-template.pdf in ' + str(source))
+    return source
 
 
 def install(config):
@@ -123,6 +155,37 @@ def install(config):
         CERTS_MOUNT + '/' + CERTS_REQUIREMENTS))
     capture(config, 'install-certs-check', exec_argv(
         config, 'uv', 'pip', 'check', '--python', CERTS_PYTHON))
+
+
+AGENT_PROCESS_MARKER = 'certificate_agent.py'
+# The image is slim and carries neither `ps` nor `pgrep`, so the process table is read directly.
+# It is read by Python rather than by `sh` + `grep`: a shell probe matches its own command line,
+# because the marker it searches for is part of it, and "is the agent running?" then always says yes.
+PROCESS_PROBE = (
+    'import os, sys\n'
+    'marker = sys.argv[1]\n'
+    'me = os.getpid()\n'
+    'for entry in os.listdir("/proc"):\n'
+    '    if not entry.isdigit() or int(entry) == me:\n'
+    '        continue\n'
+    '    try:\n'
+    '        raw = open("/proc/" + entry + "/cmdline", "rb").read()\n'
+    '    except OSError:\n'
+    '        continue\n'
+    '    if any(part.decode("utf-8", "replace").endswith(marker) for part in raw.split(b"\\0") if part):\n'
+    '        print("yes")\n'
+    '        break\n'
+    'else:\n'
+    '    print("no")\n'
+)
+
+
+def agent_running(config):
+    """Whether the pull loop is alive, read from /proc."""
+    result = subprocess.run(
+        exec_argv(config, CERTS_PYTHON, '-c', PROCESS_PROBE, AGENT_PROCESS_MARKER),
+        capture_output=True, text=True, env=environment(config))
+    return result.stdout.strip().endswith('yes')
 
 
 def secret_fingerprint(config):
@@ -160,7 +223,15 @@ def key(config):
         fingerprint = secret_fingerprint(config)
         if not fingerprint:
             fail('The signing key was created but no fingerprint could be read back')
-    write_json_file(paths(config)['env_file'], dict(certs_environment(config), CERT_KEY_ID=fingerprint))
+    target = paths(config)['key_file']
+    if target.exists():
+        target.chmod(0o600)
+        target.write_text(fingerprint + '\n')
+    else:
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, 'w') as stream:
+            stream.write(fingerprint + '\n')
+    write_settings(config)
     print('certs signing key id', fingerprint)
 
 
@@ -213,14 +284,19 @@ def start_download_server(config):
 
 def start_agent(config):
     """Dispatch the pull loop once, detaching it from the exec that started it."""
-    running = exec_argv(config, 'sh', '-c', "pgrep -f certificate_agent.py >/dev/null && echo running")
-    if subprocess.run(running, capture_output=True, text=True,
-                      env=environment(config)).stdout.strip() == 'running':
+    if agent_running(config):
         return
     command = 'exec %s certificate_agent.py >> %s/certificate_agent.log 2>&1' % (
         CERTS_PYTHON, CERTS_LOG_DIR)
     subprocess.run(exec_argv(config, 'sh', '-c', command, detached=True),
                    check=True, stdout=subprocess.DEVNULL, env=environment(config))
+    # `docker exec -d` only reports that the exec was created, not that the process survived its
+    # first import, so confirm it is still there instead of declaring a stage that is already dead.
+    for _ in range(20):
+        if agent_running(config):
+            return
+        time.sleep(0.5)
+    fail('The certificates agent exited immediately; see %s/certificate_agent.log' % CERTS_LOG_DIR)
 
 
 def http_status(url, timeout=5):
@@ -245,9 +321,50 @@ def wait_for_download_server(config, timeout=HEALTH_TIMEOUT, interval=2, sleep=t
         sleep(interval)
 
 
-def services(config):
-    """Start the download server and the agent loop; this is the last certificates stage."""
+def tls_proxy_running(config):
+    probe = ('import socket,sys\n'
+             's=socket.socket();s.settimeout(1)\n'
+             'try:\n'
+             '    s.connect(("127.0.0.1", %d));print("yes")\n'
+             'except OSError:\n'
+             '    print("no")\n' % LMS_TLS_PORT)
+    result = subprocess.run(
+        docker_exec(config, 'env', 'PATH=/usr/local/bin:/usr/bin:/bin',
+                    '/edx/app/edxapp/venvs/edxapp/bin/python', '-c', probe),
+        capture_output=True, text=True, env=environment(config))
+    return result.stdout.strip().endswith('yes')
+
+
+def start_tls_proxy(config):
+    """Terminate TLS for the callback the platform insists on building as https.
+
+    Idempotent: a second listener on the same port could only fail, and the first one is what the
+    callback needs.
+    """
     define(config)
+    if tls_proxy_running(config):
+        return
+    source = Path(__file__).resolve().parent / 'tls_proxy.py'
+    subprocess.run(['docker', 'cp', str(source), config['runtime_container'] + ':' + LMS_TLS_PROXY],
+                   check=True, stdout=subprocess.DEVNULL, env=environment(config))
+    command = ('mkdir -p %s && exec /edx/app/edxapp/venvs/edxapp/bin/python -u %s '
+               '--listen-port %d --target-port %d --certificate-dir %s '
+               '>> %s/proxy.log 2>&1')
+    subprocess.run(['docker', 'exec', '-d', config['runtime_container'], 'sh', '-c',
+                    command % (LMS_TLS_CERT_DIR, LMS_TLS_PROXY, LMS_TLS_PORT, LMS_RUNSERVER_PORT,
+                               LMS_TLS_CERT_DIR, LMS_TLS_CERT_DIR)],
+                   check=True, env=environment(config))
+    deadline = time.monotonic() + 30
+    while not tls_proxy_running(config):
+        if time.monotonic() > deadline:
+            fail('The LMS TLS terminator did not start; see %s/proxy.log in the runtime' % LMS_TLS_CERT_DIR)
+        time.sleep(0.5)
+
+
+def services(config):
+    """Start the TLS terminator, the download server and the agent loop."""
+    define(config)
+    start_tls_proxy(config)
     start_download_server(config)
     wait_for_download_server(config)
     start_agent(config)
@@ -277,11 +394,8 @@ def status(config):
     published = ', '.join(sorted('%s:%s->%s' % (binding['HostIp'], binding['HostPort'], port)
                                  for port, bindings in (info['ports'] or {}).items()
                                  for binding in bindings or []))
-    alive = subprocess.run(
-        exec_argv(config, 'sh', '-c', 'pgrep -f certificate_agent.py >/dev/null && echo yes || echo no'),
-        capture_output=True, text=True, env=environment(config)).stdout.strip()
     return {'name': places['container'], 'state': info['state'], 'ports': published,
-            'agent': alive or 'unknown'}, http_status(certs_url(config) + '/')
+            'agent': 'yes' if agent_running(config) else 'no'}, http_status(certs_url(config) + '/')
 
 
 def destroy_plan(config):

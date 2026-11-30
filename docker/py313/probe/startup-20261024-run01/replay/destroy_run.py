@@ -110,7 +110,8 @@ def purge(config, config_path):
     for key in ('secret_env', 'credentials_file', 'jwt_file'):
         Path(config[key]).unlink(missing_ok=True)
     # Discovery's mounted env file sits beside secret_env; remove it so the private directory can be dropped.
-    for name in ('discovery.env', 'xqueue.env', 'certs-env.json', 'certs-auth.json'):
+    for name in ('discovery.env', 'xqueue.env', 'certs-env.json', 'certs-auth.json',
+                 'certs-key-id'):
         Path(config['secret_env']).parent.joinpath(name).unlink(missing_ok=True)
     for name in ARTIFACTS:
         (root / name).unlink(missing_ok=True)

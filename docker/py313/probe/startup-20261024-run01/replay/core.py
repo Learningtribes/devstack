@@ -100,6 +100,16 @@ XQUEUE_ALIAS = 'xqueue'
 XQUEUE_RUNSERVER_PORT = 8000
 # The port the Platform's runserver binds inside the runtime container.
 LMS_RUNSERVER_PORT = 18000
+# The platform always builds an `https` callback when DEBUG is off, which is what production wants
+# (nginx terminates TLS) and what the runserver cannot answer. A terminator inside the runtime
+# container speaks TLS on this port and forwards to the plain-HTTP LMS, so the callback lands
+# without changing the application's behaviour for the rest of the run.
+LMS_TLS_PORT = 18443
+# Copied in rather than read from the mounted replay: the run's export is a frozen snapshot taken at
+# `prepare` time, so a run created before this file existed would not have it. Copying keeps the
+# terminator available to any run age.
+LMS_TLS_PROXY = '/tmp/py313-tls-proxy.py'
+LMS_TLS_CERT_DIR = APP_STATE + '/tls'
 XQUEUE_ENV_MOUNT = '/private/xqueue.env'
 # The base settings module already writes to ENV_ROOT/log, i.e. this exact directory, and it
 # lives in the venv volume so logs survive a container restart.
@@ -125,6 +135,11 @@ CERTS_PYTHON = CERTS_VENV + '/bin/python'
 CERTS_GPG_DIR = CERTS_APP_ROOT + '/gnupg'
 CERTS_WEB_ROOT = CERTS_APP_ROOT + '/www-data'
 CERTS_LOG_DIR = CERTS_APP_ROOT + '/log'
+# The theme PDF template. Production reads it from the mounted theme (`COMPREHENSIVE_THEME_DIRS`), and
+# this theme ships none, so the platform's own copy is the source: it is the file production falls back
+# to as well. Mounted read-only at a stable path and named through CERT_TEMPLATE_DIR.
+CERTS_TEMPLATE_SOURCE = 'lms/static/certificates'
+CERTS_TEMPLATE_DIR = CERTS_APP_ROOT + '/certificate-templates'
 CERTS_REQUIREMENTS = 'requirements.txt'
 CERTS_TEST_REQUIREMENTS = 'test_requirements.txt'
 # `copy_to_web_root` publishes to <CERT_WEB_ROOT>/downloads/<uuid>/<file> and the certificate's
@@ -646,7 +661,13 @@ def certs_auth(config):
     The same `lms` account the platform posts with, derived once per run, so the two halves cannot
     drift and no credential has to be written into a committed config file.
     """
-    return {'QUEUE_USER': 'lms', 'QUEUE_PASS': xqueue_django_users(config)['lms']}
+    return {
+        'QUEUE_USER': 'lms',
+        'QUEUE_PASS': xqueue_django_users(config)['lms'],
+        # auth.json, not env.json: `settings.py` reads CERT_TEMPLATE_DIR inside the auth.json block,
+        # so putting it in env.json silently leaves the compiled-in platform path in force.
+        'CERT_TEMPLATE_DIR': CERTS_TEMPLATE_DIR,
+    }
 
 
 def discovery_names(config):
@@ -901,7 +922,8 @@ def environment(config):
         # another container: loopback would point at itself. The runtime container's own name resolves
         # on this network, so the callback works; a browser needs one /etc/hosts line to use the same
         # name, which is why the host-visible URLs stay on localhost everywhere else.
-        env['BRINGUP_LMS_SITE_NAME'] = config['runtime_container'] + ':' + str(LMS_RUNSERVER_PORT)
+        # The scheme is always https (DEBUG is off), so the port has to be the terminator's.
+        env['BRINGUP_LMS_SITE_NAME'] = config['runtime_container'] + ':' + str(LMS_TLS_PORT)
     if 'discovery_repo' in config:
         # The LMS-side seed registers the DOT Application that discovery authenticates with; both sides
         # must agree on the derived client credentials.
