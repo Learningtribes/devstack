@@ -2,8 +2,10 @@
 import argparse
 from pathlib import Path
 import sys
-from core import (APP_PYTHON, STARTUP_REL, capture, discovery_enabled, docker_exec, load_config, manage, ownership, shell)
+from core import (APP_PYTHON, STARTUP_REL, capture, discovery_enabled, docker_exec, load_config, manage, ownership,
+                  shell, xqueue_enabled)
 import discovery
+import xqueue
 
 # `npm ci` installs ~1500 packages in one transaction and aborts the whole stage on a single
 # socket timeout, of which several were observed on this link. npm parses these four, and its
@@ -42,6 +44,9 @@ def main():
             # discovery authenticates with, then provision discovery's own database and seed.
             shell(config, 'lms', 'seed-discovery-oauth-app', '/startup/seed_discovery_oauth_app.py')
             discovery.schema(config)
+        if xqueue_enabled(config):
+            # XQueue's own schema: its database, migrations and the account the LMS posts with.
+            xqueue.schema(config)
     elif args.phase == 'assets':
         capture(config, 'npm-ci', docker_exec(config, 'npm', 'ci', '--legacy-peer-deps', '--ignore-scripts',
                                              '--no-audit', '--no-fund', extra_env=NPM_FETCH_TOLERANCE))
@@ -56,6 +61,8 @@ def main():
                 capture(config, script[:-3] + '-' + system, [sys.executable, '-B', str(startup / script), system])
         if discovery_enabled(config):
             discovery.services(config)
+        if xqueue_enabled(config):
+            xqueue.services(config)
     print('PASS', args.phase, config['run_id'], '; business acceptance is separate')
 
 

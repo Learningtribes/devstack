@@ -117,6 +117,7 @@ def build_config(args, root, platform_commit, devstack_commit, subnet):
         **({'platform_mount': 'live'} if getattr(args, 'live_platform', False) else {}),
         **({'theme_repo': args.theme_repo} if getattr(args, 'theme_repo', None) else {}),
         **discovery_keys(args),
+        **xqueue_keys(args),
     }
 
 
@@ -128,6 +129,17 @@ def discovery_keys(args):
     keys = {'discovery_repo': str(Path(repo).resolve()), 'discovery_image': args.discovery_image}
     if getattr(args, 'discovery_port', None):
         keys['discovery_port'] = args.discovery_port
+    return keys
+
+
+def xqueue_keys(args):
+    """Optional XQueue sidecar keys; omitted entirely when --xqueue-repo is absent."""
+    repo = getattr(args, 'xqueue_repo', None)
+    if not repo:
+        return {}
+    keys = {'xqueue_repo': str(Path(repo).resolve()), 'xqueue_image': args.xqueue_image}
+    if getattr(args, 'xqueue_port', None):
+        keys['xqueue_port'] = args.xqueue_port
     return keys
 
 
@@ -196,9 +208,16 @@ def main(argv=None):
     parser.add_argument('--discovery-image', help='discovery runtime image (repository@sha256, local sha256 ID or tag); '
                                                   'required together with --discovery-repo')
     parser.add_argument('--discovery-port', type=int, help='loopback port for discovery (default 18381)')
+    parser.add_argument('--xqueue-repo', help='xqueue checkout; also enables the XQueue sidecar '
+                                              '(reuses this run\'s MySQL; no cache of its own)')
+    parser.add_argument('--xqueue-image', help='xqueue runtime image (repository@sha256, local sha256 ID or tag); '
+                                               'required together with --xqueue-repo')
+    parser.add_argument('--xqueue-port', type=int, help='loopback port for XQueue (default 18382)')
     args = parser.parse_args(argv)
     if getattr(args, 'discovery_repo', None) and not args.discovery_image:
         raise SystemExit('new_run: --discovery-repo requires --discovery-image')
+    if getattr(args, 'xqueue_repo', None) and not args.xqueue_image:
+        raise SystemExit('new_run: --xqueue-repo requires --xqueue-image')
     try:
         target, config = create_run(args)
     except ValueError as error:

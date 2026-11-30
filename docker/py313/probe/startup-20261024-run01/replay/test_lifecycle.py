@@ -57,14 +57,14 @@ class LifecycleStartTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_start_ensures_log_dirs_when_runtime_is_owned(self):
-        lifecycle.start(self.core, self.config, self.startup, 5, has_discovery=False)
+        lifecycle.start(self.core, self.config, self.startup, 5, extras=[])
         self.core.ownership.assert_called_once_with(self.config)
         self.events.ensure_runtime_log_dirs.assert_called_once_with(self.config)
         self.events.docker.assert_any_call('start', self.config['runtime_container'])
 
     def test_start_skips_log_dirs_when_runtime_is_absent(self):
         self.events.classify.return_value = ([], [], [self.config['runtime_container']])
-        lifecycle.start(self.core, self.config, self.startup, 5, has_discovery=False)
+        lifecycle.start(self.core, self.config, self.startup, 5, extras=[])
         self.events.ensure_runtime_log_dirs.assert_not_called()
 
 

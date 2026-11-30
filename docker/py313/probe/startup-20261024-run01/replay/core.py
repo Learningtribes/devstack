@@ -75,7 +75,32 @@ DISCOVERY_ALIAS = 'discovery'
 # Secrets reach the container as a mounted 0600 env file that the entrypoint sources, so no password ever
 # appears in a docker argv (same reasoning as the platform's name-only `docker exec -e KEY`).
 DISCOVERY_ENV_MOUNT = '/private/discovery.env'
-OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database'}
+# Optional XQueue sidecar. XQueue is the HTTP front end the LMS posts certificate requests to, so the
+# certificates pipeline cannot be exercised end to end without it. Like discovery it reuses this run's MySQL
+# and adds a single container.
+XQUEUE_DEFAULT_PORT = 18382
+XQUEUE_CONTAINER_SUFFIX = '-xqueue'
+XQUEUE_VOLUME_SUFFIX = '-xqueue-data'
+XQUEUE_APP_ROOT = '/edx/app/xqueue'
+# Same layout as the production role: the checkout sits *inside* the app root, so
+# settings.py's `ENV_ROOT = REPO_PATH.parent` resolves to the app root and its log
+# directory matches the one the image creates. Mounting elsewhere moves the log path.
+XQUEUE_MOUNT = XQUEUE_APP_ROOT + '/xqueue'
+XQUEUE_VENV = XQUEUE_APP_ROOT + '/venvs/xqueue'
+XQUEUE_PYTHON = XQUEUE_VENV + '/bin/python'
+XQUEUE_SETTINGS = 'xqueue.py313'
+XQUEUE_LOCK = 'requirements/py313/local.txt'
+XQUEUE_TEST_LOCK = 'requirements/py313/test.txt'
+XQUEUE_TEST_DATABASE_SUFFIX = '_test'
+# Network alias the LMS posts submissions to. Upstream devstack names the container `xqueue`, so keeping
+# the same alias means an LMS pointed at an existing devstack needs no change.
+XQUEUE_ALIAS = 'xqueue'
+XQUEUE_ENV_MOUNT = '/private/xqueue.env'
+# The base settings module already writes to ENV_ROOT/log, i.e. this exact directory, and it
+# lives in the venv volume so logs survive a container restart.
+XQUEUE_LOG_DIR = XQUEUE_APP_ROOT + '/log'
+OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database',
+            'xqueue_repo', 'xqueue_image', 'xqueue_port', 'xqueue_database'}
 REQUIRED = {'run_id', 'evidence_dir', 'export_dir', 'platform_repo', 'platform_commit',
             'devstack_repo', 'devstack_commit', 'theme_commit', 'runtime_container', 'runtime_volume',
             'network', 'network_subnet', 'services', 'images', 'lms_port', 'cms_port', 'database', 'test_database', 'mongo_database',
@@ -379,6 +404,8 @@ def load_config(path):
         fail('Course key must be explicit and contain run_id')
     if discovery_enabled(config):
         validate_discovery(config)
+    if xqueue_enabled(config):
+        validate_xqueue(config)
     return config
 
 
@@ -411,6 +438,94 @@ def validate_discovery(config):
 
 def discovery_enabled(config):
     return 'discovery_repo' in config
+
+
+def xqueue_enabled(config):
+    return 'xqueue_repo' in config
+
+
+def validate_xqueue(config):
+    """Validate and default the optional XQueue sidecar; absent keys leave an existing run untouched."""
+    repo = Path(config['xqueue_repo'])
+    if not repo.is_absolute() or '..' in repo.parts:
+        fail('Expected absolute normalized path: xqueue_repo')
+    if 'xqueue_image' not in config:
+        fail('xqueue_repo requires xqueue_image')
+    image = config['xqueue_image']
+    if not isinstance(image, str) or not image or any(x.isspace() for x in image):
+        fail('Invalid image: xqueue_image')
+    if not (image_reference_parts(image) or image.startswith('sha256:') or IMAGE_TAG_RE.fullmatch(image)):
+        fail('xqueue_image must be repository@sha256 digest, a local sha256 image ID, or a repository:tag')
+    port = config.setdefault('xqueue_port', XQUEUE_DEFAULT_PORT)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        fail('Invalid port: xqueue_port')
+    reserved = [config['lms_port'], config['cms_port']]
+    if 'discovery_port' in config:
+        reserved.append(config['discovery_port'])
+    if port in reserved:
+        fail('xqueue_port must differ from lms_port, cms_port and discovery_port')
+    database = config.setdefault('xqueue_database', 'xqueue_' + config['run_id'])
+    if not re.fullmatch(r'[a-z][a-z0-9_]{2,100}', database):
+        fail('Invalid database name: xqueue_database')
+    if database in (config['database'], config['test_database']):
+        fail('xqueue_database must differ from database and test_database')
+    if 'discovery_database' in config and database == config['discovery_database']:
+        fail('xqueue_database must differ from discovery_database')
+    for name in xqueue_names(config).values():
+        if not re.fullmatch(r'[a-z][a-z0-9_-]{2,100}', name):
+            fail('XQueue resource name must use safe characters: ' + name)
+
+
+def xqueue_names(config):
+    """Derived container/volume names; both carry run_id so they stay inside this run's namespace."""
+    return {'container': config['run_id'] + XQUEUE_CONTAINER_SUFFIX,
+            'volume': config['run_id'] + XQUEUE_VOLUME_SUFFIX,
+            'database': config['xqueue_database']}
+
+
+def xqueue_url(config):
+    return 'http://localhost:%d' % config['xqueue_port']
+
+
+def xqueue_test_database(config):
+    """The granted MySQL database XQueue's Django test runner uses."""
+    return config['xqueue_database'] + XQUEUE_TEST_DATABASE_SUFFIX
+
+
+def xqueue_django_users(config):
+    """The account `manage.py update_users` creates.
+
+    XQueue authenticates submissions with HTTP basic auth against its own `auth_user` rows, so the
+    container gets one account and the LMS has to know the same name and password. Derived from the
+    run's startup secret rather than stored, so a committed config file carries no credential.
+    """
+    secret = secret_values(config).get('BRINGUP_STARTUP_SECRET_KEY', '')
+    if not secret:
+        fail('The run has no BRINGUP_STARTUP_SECRET_KEY to derive the XQueue account from')
+    salt = 'py313.replay.xqueue-user:'
+    password = hashlib.sha256((salt + secret).encode('utf-8')).hexdigest()[:32]
+    return {'lms': password}
+
+
+def xqueue_environment(config):
+    """Environment for the XQueue container. Reuses this run's MySQL and its credentials."""
+    secrets = secret_values(config)
+    names = xqueue_names(config)
+    users = xqueue_django_users(config)
+    return {
+        'DJANGO_SETTINGS_MODULE': XQUEUE_SETTINGS,
+        'DB_HOST': config['services']['mysql']['container'],
+        'DB_PORT': '3306',
+        'DB_NAME': names['database'],
+        'DB_USER': 'edxapp',
+        'DB_PASSWORD': secrets.get('BRINGUP_MYSQL_PASSWORD', ''),
+        # XQueue's own login, used by the LMS when it posts a submission. One entry, matching the
+        # production role default; `manage.py update_users` reads this JSON blob.
+        'USERS': '{"lms":"%s"}' % users['lms'],
+        'XQUEUES': '{}',
+        # `test_settings` would otherwise rotate its log into the bind-mounted checkout.
+        'XQUEUE_LOG_DIR': XQUEUE_LOG_DIR,
+    }
 
 
 def discovery_names(config):

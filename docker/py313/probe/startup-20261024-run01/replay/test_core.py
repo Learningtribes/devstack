@@ -20,8 +20,10 @@ from core import (APP_ROOT, SECRET_KEYS, SERVICES, capture, check_conflicts, che
                   IMAGE_LOCK_PATH, image_reference_parts, validate_image_lock, validate_network_subnet,
                   discovery_enabled, discovery_environment, discovery_lms_domain, discovery_names,
                   discovery_oidc_credentials, discovery_test_database, lms_jwt_audience, lms_jwt_issuer,
-                  docker_exec)
+                  docker_exec, xqueue_django_users, xqueue_enabled, xqueue_environment, xqueue_names,
+                  xqueue_test_database)
 import discovery
+import xqueue
 
 
 def example(root, run_id='run44'):
@@ -138,6 +140,78 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(loaded['discovery_port'], 18381)
         self.assertEqual(discovery.destroy_plan(loaded),
                          (['run44-discovery'], ['run44-discovery-data']))
+
+    def test_xqueue_is_optional_and_absent_keys_keep_the_hash_stable(self):
+        """A run without XQueue must keep its config hash, or its existing resources stop matching."""
+        before = config_hash(load_config(self.path))
+        self.assertFalse(xqueue_enabled(self.config))
+        self.assertEqual(xqueue.destroy_plan(self.config), ([], []))
+        self.assertEqual(config_hash(load_config(self.path)), before)
+
+    def test_xqueue_derives_its_resources_from_run_id(self):
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.write()
+        loaded = load_config(self.path)
+        names = xqueue_names(loaded)
+        self.assertEqual(names['container'], 'run44' + '-xqueue')
+        self.assertEqual(names['volume'], 'run44' + '-xqueue-data')
+        self.assertEqual(names['database'], 'xqueue_run44')
+        self.assertEqual(loaded['xqueue_port'], 18382)
+        self.assertEqual(xqueue.destroy_plan(loaded), (['run44-xqueue'], ['run44-xqueue-data']))
+        # The environment file sits beside the run's own secrets, never inside the checkout.
+        self.assertEqual(xqueue.paths(loaded)['env_file'],
+                         Path(self.config['secret_env']).parent / 'xqueue.env')
+        # The test database is granted up front so Django's runner never needs global CREATE.
+        self.assertEqual(xqueue_test_database(loaded), 'xqueue_run44_test')
+
+    def test_xqueue_reuses_the_run_services_without_a_cache(self):
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.write()
+        env = xqueue_environment(load_config(self.path))
+        # One database inside this run's MySQL, not a second server.
+        self.assertEqual(env['DB_HOST'], self.config['services']['mysql']['container'])
+        self.assertEqual(env['DB_NAME'], 'xqueue_run44')
+        self.assertEqual(env['DB_USER'], 'edxapp')
+        # The running server uses its own settings module: the test module hardcodes
+        # USERS = {'test_user': ...} and a test queue, so `update_users` would ignore ours.
+        self.assertEqual(env['DJANGO_SETTINGS_MODULE'], 'xqueue.py313')
+        # xqueue/settings.py defines no CACHES, so mounting memcached would be a dead container.
+        self.assertNotIn('CACHE_LOCATION', env)
+
+    def test_xqueue_account_is_derived_per_run_and_never_stored_in_the_config(self):
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.write()
+        loaded = load_config(self.path)
+        password = xqueue_django_users(loaded)['lms']
+        self.assertNotIn(password, self.path.read_text())
+        # The LMS has to post with the same credential the container's `update_users` wrote.
+        self.assertEqual(json.loads(xqueue_environment(loaded)['USERS']), {'lms': password})
+        # A different run's secret must not yield the same password.
+        secret = Path(self.config['secret_env'])
+        secret.write_text(secret.read_text().replace('1' * 48, '2' * 48))
+        self.assertNotEqual(xqueue_django_users(load_config(self.path))['lms'], password)
+
+    def test_xqueue_port_must_not_collide_with_any_other_published_port(self):
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.config['xqueue_port'] = self.config['lms_port']
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'xqueue_port'):
+            load_config(self.path)
+
+    def test_xqueue_requires_an_image_and_a_normalized_repo(self):
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'xqueue_image'):
+            load_config(self.path)
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.config['xqueue_repo'] = str(self.root / 'xqueue' / '..' / 'xqueue')
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'xqueue_repo'):
+            load_config(self.path)
 
     def test_discovery_reuses_the_run_services(self):
         self.config['discovery_repo'] = str(self.root / 'discovery')
