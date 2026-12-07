@@ -1,15 +1,14 @@
 """Prove the certificate code path reaches LocalStack, not just boto3 in general.
 
 The point of this probe is that it goes through `gen_cert.CertificateGen`, the same class the agent
-uses, rather than calling boto3 directly. It sets `S3_UPLOAD=True`, `COPY_TO_WEB_ROOT=False` and
-`CERT_AWS_ENDPOINT=http://localstack:4566` for the duration, renders one certificate, and then
+uses, rather than calling boto3 directly. It renders one certificate with `upload=True` and then
 looks for the object in the bucket with an independent client.
 
 If the object is there, the upload really travelled the certificate code path: `_s3_client()` built
 from settings, `head_bucket`, `upload_file` with `ExtraArgs={'ACL': 'public-read'}`.
 
-The settings are mutated in-process only. The container's env.json is not edited, so the devstack
-keeps `S3_UPLOAD=False` and the web-root path for everything else.
+S3 is the only destination since `61e9ad5` dropped `S3_UPLOAD` and `COPY_TO_WEB_ROOT`; the service
+is selected by `CERT_AWS_ENDPOINT` alone. Nothing here mutates the container's env.json.
 """
 import glob
 import os
@@ -29,13 +28,11 @@ USERNAME = "localstack-probe"
 
 print("CERT_AWS_ENDPOINT before:", getattr(settings, "CERT_AWS_ENDPOINT", "<absent>"))
 
-# --- switch the agent to S3-on-LocalStack for this process only ---
+# --- pin the endpoint for this process only ---
 settings.CERT_AWS_ENDPOINT = ENDPOINT
 settings.CERT_AWS_ID = "test"
 settings.CERT_AWS_KEY = "test"
 settings.CERT_AWS_REGION = "us-east-1"
-settings.S3_UPLOAD = True
-settings.COPY_TO_WEB_ROOT = False
 settings.CERT_BUCKET = BUCKET
 
 import gen_cert  # noqa: E402
@@ -46,7 +43,6 @@ gen_cert.BUCKET = BUCKET
 
 print("endpoint     :", ENDPOINT)
 print("bucket       :", gen_cert.BUCKET)
-print("S3_UPLOAD    :", settings.S3_UPLOAD)
 print()
 
 cert = gen_cert.CertificateGen(
@@ -57,7 +53,6 @@ download_uuid, verify_uuid, download_url, _png = cert.create_and_upload(
     username=USERNAME,
     employee_id="0",
     upload=True,
-    copy_to_webroot=False,
     issued_date="May 20, 2024",
     completion_date="May 20, 2024",
     json_date={"year": "2024", "month": "May", "day": "20"},
