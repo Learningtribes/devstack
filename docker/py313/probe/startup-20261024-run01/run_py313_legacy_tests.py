@@ -1,9 +1,10 @@
-"""Run Django tests needing the legacy nose helper on Python 3.13.
+"""Run Django tests with Python 3.13 test-process compatibility helpers.
 
-The platform pins nose 1.3.7 for test utilities. Its path importer calls the
-removed stdlib ``imp`` API, so provide those importer operations using
-``importlib`` only for this test process; production/runtime imports are not
-changed.
+Platform tests no longer import nose. This adapter still provides a
+test-process-only ``imp`` module for third-party packages in the runtime
+venv that still call the removed stdlib ``imp`` API (observed in boto,
+future/past, cffi, sympy, and Cryptodome), plus a ``_TextTestResult`` alias
+removed after Python 3.12. Production/runtime imports are not changed.
 """
 import _imp
 import importlib.machinery
@@ -12,6 +13,7 @@ import os
 import runpy
 import secrets
 import sys
+import types
 import unittest
 import unittest.runner
 
@@ -47,15 +49,14 @@ def load_module(name, file, filename, description):
     return module
 
 
-# ``nose.importer`` only needs these four historical names.
-import types
+# Historical ``imp`` names still referenced by third-party packages above.
 imp_compat = types.ModuleType("imp")
 imp_compat.find_module = find_module
 imp_compat.load_module = load_module
 imp_compat.acquire_lock = _imp.acquire_lock
 imp_compat.release_lock = _imp.release_lock
 sys.modules["imp"] = imp_compat
-# nose 1.3.7 also imports a private unittest result name removed after 3.12.
+# Private unittest result name removed after 3.12; keep for legacy callers.
 if not hasattr(unittest.runner, "_TextTestResult"):
     unittest.runner._TextTestResult = unittest.runner.TextTestResult
 if not hasattr(unittest, "_TextTestResult"):
@@ -154,12 +155,9 @@ for _module in (pymongo.pool_shared, pymongo.synchronous.helpers, pymongo.synchr
     _module.socket = _pinned_socket
 
 # --- Test-only package overlay ------------------------------------------------
-# Why: the runtime lock does not ship test-only packages. $BRINGUP_APP_ROOT/py313/test-stubs
-# holds the nose stub (nose.plugins.attrib.attr) that legacy tests import.
 # factory_boy 3 moved DjangoModelFactory to factory.django; the legacy test
 # factories still use factory.DjangoModelFactory, so alias the old name instead
 # of editing hundreds of factory classes. Factory behaviour is unchanged.
-sys.path.insert(0, os.environ.get("BRINGUP_APP_ROOT", "/edx/app/edxapp") + "/py313/test-stubs")
 try:
     import factory
     import factory.django
