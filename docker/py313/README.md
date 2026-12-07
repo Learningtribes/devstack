@@ -256,3 +256,123 @@ created before that module exists fails at `schema`.
 The sidecar proves the code runs on Python 3.13 and that the queue round trip works. It does
 not stand in for production: MySQL 5.7 -> 8.4 behaviour on the real tables, the five-second
 callback timeout, S3 and the production GPG keyring all need their own environment.
+
+## Optional: shared S3 endpoint (LocalStack)
+
+A single LocalStack container provides an S3 endpoint for every module in this stack, so no module
+has to run its own. It is a **separate compose project** from the main stack, and that is
+deliberate — see "Why it is not in the replay contract" below.
+
+### Endpoints
+
+| From | Endpoint |
+| --- | --- |
+| The host machine | `http://127.0.0.1:4566` |
+| A container on the devstack network | `http://localstack:4566` |
+
+Credentials are the LocalStack defaults — `test` / `test` — with region `us-east-1`.
+
+The `localstack` alias on the devstack network exists because the container name is
+`py313.localstack`, and Docker's embedded DNS resolves container names literally: a bare
+`localstack` would not resolve from another container.
+
+### Commands
+
+```bash
+# start
+docker compose -f docker/py313/localstack/docker-compose.yml up -d
+
+# status
+docker inspect py313.localstack --format '{{.State.Health.Status}}'
+
+# stop, keep the volume
+docker compose -f docker/py313/localstack/docker-compose.yml down
+
+# stop and drop the data
+docker compose -f docker/py313/localstack/docker-compose.yml down -v
+
+# verify the image digest still matches the reviewed value
+uv run --no-project --python 3.13 python -B docker/py313/localstack/check_digest.py
+```
+
+The devstack network it attaches to defaults to `dev313-network`, which is the run id in
+`py313-runs/dev313/config.json`. For a different run, set `DEVSTACK_NETWORK`:
+
+```bash
+DEVSTACK_NETWORK=dev314-network docker compose -f docker/py313/localstack/docker-compose.yml up -d
+```
+
+### Buckets
+
+Created by `localstack/buckets.sh` on every start, namespaced by module so two modules cannot
+overwrite or delete each other's objects:
+
+| Module | Buckets |
+| --- | --- |
+| VEDA | `veda-upload`, `veda-hotstore`, `veda-deliverable`, `veda-images`, `veda-transcripts` |
+| platform video ingest | `platform-videos` |
+| certificates | `certs` |
+
+The script uses `head-bucket` before `mb`, so restarting the container re-runs it without failing.
+
+### What each module must set
+
+| Variable | Value | Note |
+| --- | --- | --- |
+| `AWS_ENDPOINT_URL_S3` | `http://localstack:4566` | Read by **botocore**; boto3 picks it up with no code change |
+| `AWS_ACCESS_KEY_ID` | `test` | |
+| `AWS_SECRET_ACCESS_KEY` | `test` | |
+| `AWS_DEFAULT_REGION` | `us-east-1` | |
+
+**boto2 does not read `AWS_ENDPOINT_URL_S3`.** Nothing in this stack uses boto2 any more —
+`edx-certificates` moved to boto3 during the Python 3.13 port — but if a module is ever added on
+boto2, it must pass `host`, `port`, `is_secure` and `OrdinaryCallingFormat()` explicitly. `boto3`
+works through the environment variable alone.
+
+For certificates specifically, `settings.CERT_AWS_ENDPOINT` is the switch, and it also requires
+`S3_UPLOAD=true` and `CERT_BUCKET=certs`. Its default is `None`, which is boto3's "use the real AWS
+endpoint", so production behaviour is unchanged.
+
+### boto3 1.34+ checksums versus LocalStack 3.8
+
+boto3 adds a CRC32 checksum to every request by default from 1.34 onward. LocalStack 3.8 rejects
+that on `UploadPart`:
+
+```
+InvalidRequest: Checksum Type mismatch occurred, expected checksum Type: null,
+                actual checksum Type: crc32
+```
+
+Real S3 accepts it. `gen_cert._s3_client()` therefore passes
+`config=Config(request_checksum_calculation='when_required')`, which restores the pre-1.34
+behaviour. Any other module that uploads multi-part data to this endpoint needs the same setting.
+
+### Persistence: data does NOT survive a restart
+
+`PERSISTENCE=1` is set and `/var/lib/localstack` is a named volume, but on the community edition of
+3.8.1 the S3 objects are still held in memory: an object survives `docker compose up -d` on a running
+container but is **gone after `docker compose restart`**. Measured, not assumed:
+
+| Step | Result |
+| --- | --- |
+| upload an object, `awslocal s3 ls s3://certs/` | present |
+| `docker restart py313.localstack`, wait for healthy | — |
+| `awslocal s3 ls s3://certs/` | **empty** |
+
+The volume does persist, so buckets are recreated by the init hook and any future LocalStack release
+that writes S3 state to disk will start working without a compose change. Treat this endpoint as
+**ephemeral**: re-upload whatever a test needs after a restart. Nothing in the devstack depends on
+S3 data outliving the container.
+
+### Why it is not in the replay contract
+
+`docker/py313/probe/.../replay/core.py` requires every service it manages to be pinned to an **OCI
+image index** and to be named with the run id. LocalStack publishes a **Docker manifest list**
+(`application/vnd.docker.distribution.manifest.list.v2+json`) for every tag, including 3.8, 3.8.1 and
+4.0, and `core.py:219` rejects anything that is not an OCI index. A run-scoped name would also give
+each run its own container and its own empty volume, which defeats the point of a shared endpoint.
+
+Rather than weaken that gate, this service lives outside it, and `check_digest.py` supplies the same
+discipline: the compose file must reference the image by digest, the digest must equal the value
+resolved with `docker buildx imagetools inspect`, and both platform manifests must still be published
+under it. Nothing here is ever deployed outside development.

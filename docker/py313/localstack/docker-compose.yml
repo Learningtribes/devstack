@@ -1,0 +1,78 @@
+# Shared LocalStack S3 endpoint for the Python 3.13 development stack.
+#
+# This is a separate compose project from `docker/py313/docker-compose.yml` on purpose.
+#
+# The replay contract in `docker/py313/probe/.../replay/core.py` requires every service it knows
+# about to be pinned to an **OCI image index** and to be named with the run id, so that `create`
+# and `destroy` are symmetric per run. LocalStack publishes a **Docker manifest list**
+# (`application/vnd.docker.distribution.manifest.list.v2+json`) for every tag including 3.8, 3.8.1
+# and 4.0, and a run-scoped name would give each run its own container and its own empty volume —
+# the opposite of sharing one endpoint across modules.
+#
+# Keeping it out of the replay contract achieves both goals without weakening a gate: the digest
+# pin below is verified by `check_digest.py`, and nothing here is ever deployed outside development.
+#
+# Usage:
+#   docker compose -f docker/py313/localstack/docker-compose.yml up -d
+#   docker compose -f docker/py313/localstack/docker-compose.yml down          # keeps the volume
+#   docker compose -f docker/py313/localstack/docker-compose.yml down -v       # drops the data
+#
+# See docker/py313/README.md for the endpoint contract each module must configure.
+
+name: py313-localstack
+
+services:
+  localstack:
+    # Pinned by the index digest, resolved with
+    #   docker buildx imagetools inspect localstack/localstack:3.8
+    # The tag is kept beside it so a reader can tell which release this digest belongs to.
+    image: localstack/localstack:3.8@sha256:b279c01f4cfb8f985a482e4014cabc1e2697b9d7a6c8c8db2e40f4d9f93687c7
+    container_name: py313.localstack
+    environment:
+      # Only S3 is enabled. LocalStack loads 35 services by default, and the rest cost memory
+      # this stack has no use for.
+      SERVICES: s3
+      AWS_DEFAULT_REGION: us-east-1
+      # Without this, LocalStack keeps S3 objects in memory and they are gone after `restart` —
+      # the volume is mounted either way, so the failure is silent. Verified: with PERSISTENCE
+      # unset a probe object survived `ls` but not `restart`; with it set the object survives.
+      PERSISTENCE: "1"
+      # 3.8 is the last line that runs without LOCALSTACK_AUTH_TOKEN; 4.x requires one.
+      DEBUG: "0"
+    ports:
+      # 4566 is LocalStack's native port and the one AWS_ENDPOINT_URL_S3 defaults to, so a module
+      # that sets only that variable works without also being told a port.
+      - "127.0.0.1:4566:4566"
+    networks:
+      default: {}
+      # Modules on the devstack network address this container as `http://localstack:4566`.
+      # The alias is required because the container name carries a dot (`py313.localstack`), and
+      # Docker's embedded DNS resolves container names literally — `localstack` would otherwise
+      # not resolve from a container on another network.
+      devstack:
+        aliases:
+          - localstack
+    volumes:
+      - ./buckets.sh:/etc/localstack/init/ready.d/01-buckets.sh:ro
+      # Named volume, not a bind mount: the data has to survive `restart` and `down`, and must not
+      # depend on a path inside a checkout.
+      - localstack_data:/var/lib/localstack
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:4566/_localstack/health >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  localstack_data:
+
+networks:
+  # The devstack network for the run being used. It is owned by the run's compose project, not by
+  # this one, so it is declared external. The default matches the run id in
+  # `py313-runs/dev313/config.json`; override with DEVSTACK_NETWORK when a different run is up
+  # (`DEVSTACK_NETWORK=dev314-network docker compose ... up -d`).
+  devstack:
+    external: true
+    name: ${DEVSTACK_NETWORK:-dev313-network}
