@@ -347,7 +347,73 @@ Real S3 accepts it. `gen_cert._s3_client()` therefore passes
 `config=Config(request_checksum_calculation='when_required')`, which restores the pre-1.34
 behaviour. Any other module that uploads multi-part data to this endpoint needs the same setting.
 
-### Persistence: data does NOT survive a restart
+### Sharing one endpoint between modules
+
+The container is reachable two ways, and which one a module uses depends on its network:
+
+| From | `localstack:4566` | `host.docker.internal:4566` |
+| --- | --- | --- |
+| A container on `dev313-network` (runtime, certs, xqueue, discovery) | **works** — verified 200 | works |
+| A container on any other network, e.g. the `veda-py313` project | **no** — the name does not resolve | **works** — verified 200 |
+| The host | `127.0.0.1:4566` | n/a |
+
+The alias exists only on `dev313-network` because that is the network this compose project attaches
+to. A module in a different compose project either joins `dev313-network`, or addresses the host
+port. For a module in another project on Linux, `host.docker.internal` needs
+`--add-host host.docker.internal:host-gateway`; Docker Desktop provides it already.
+
+Verified reachable, and therefore sharing one instance today:
+
+| Container | Endpoint used | Result |
+| --- | --- | --- |
+| `dev313-runtime` | `http://localstack:4566` | 200 |
+| `dev313-certs` | `http://localstack:4566` | 200 |
+| `dev313-xqueue` | `http://localstack:4566` | 200 |
+| `dev313-discovery` | `http://localstack:4566` | 200 |
+| a container on an unrelated network | `http://host.docker.internal:4566` | 200 |
+
+All seven buckets coexist in the one instance, which is what lets the certificate path and VEDA
+write to the same server without either having to know about the other — they only share the
+endpoint and the credential pair, and the bucket namespaces keep their objects apart.
+
+### What LocalStack actually is
+
+Useful to know before debugging it, because two of the behaviours below are not obvious from the
+outside.
+
+| Property | Value |
+| --- | --- |
+| Implementation language | **Python 3.11** (`localstack-core` 3.8.1) |
+| Base image | Debian 12 (bookworm) |
+| HTTP server | Twisted 24.3.0 (`localstack-twisted` fork) |
+| Process model | one Python process: `localstack-supervisor` then `localstack.runtime.main` |
+| Bundled JDK / Node | OpenJDK 11, Node 18 — used by other AWS services, **not** by S3 |
+| Image size | 1.29 GB |
+| Memory in use, `SERVICES=s3` | **~140 MiB** measured, at 0.08% CPU idle |
+
+The 1.29 GB is disk; the running cost is about 140 MiB, which is less than any other container in
+this stack.
+
+**S3 is a first-party Python implementation, not moto.** 3.8 ships two providers:
+
+```
+localstack/services/s3/provider.py         the native one, in use
+localstack/services/s3/legacy/provider.py  the older moto-backed one
+```
+
+`config.LEGACY_V2_S3_PROVIDER` is `False`, so the native ~4,000-line provider serves requests.
+`moto-ext` is installed but only consulted for a few edge cases such as `RestoreRequest` field
+parsing. This matters in practice: the native provider is stricter about request checksums than
+moto was, which is the origin of the `UploadPart` failure documented above.
+
+### Why 3.8 and not 4.x
+
+**4.x requires `LOCALSTACK_AUTH_TOKEN`; 3.8 does not.** 3.8 is the last release line that runs
+fully without an account, which is what a development stack with no external credentials needs.
+This is also why the image is pinned to a specific digest rather than tracking `latest` — an
+upgrade to 4.x would silently start failing health checks with an auth error.
+
+### Persistence does not work on community 3.8.1 — measured
 
 `PERSISTENCE=1` is set and `/var/lib/localstack` is a named volume, but on the community edition of
 3.8.1 the S3 objects are still held in memory: an object survives `docker compose up -d` on a running
@@ -363,6 +429,20 @@ The volume does persist, so buckets are recreated by the init hook and any futur
 that writes S3 state to disk will start working without a compose change. Treat this endpoint as
 **ephemeral**: re-upload whatever a test needs after a restart. Nothing in the devstack depends on
 S3 data outliving the container.
+
+The mechanism, confirmed rather than inferred from the settings: after uploading an object, a search
+of the volume for it finds nothing.
+
+```console
+$ docker exec py313.localstack awslocal s3 cp /tmp/d.txt s3://certs/disk-probe.txt
+$ docker exec py313.localstack find /var/lib/localstack -name '*disk-probe*'
+                                  # no output — the object is only in process memory
+$ docker exec py313.localstack ls -la /var/lib/localstack/state/
+                                  # exists, empty
+```
+
+So `PERSISTENCE=1` gets as far as creating the `state/` directory, but the native S3 provider of
+this release does not write object data there.
 
 ### Why it is not in the replay contract
 

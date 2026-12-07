@@ -37,7 +37,10 @@ services:
       # the volume is mounted either way, so the failure is silent. Verified: with PERSISTENCE
       # unset a probe object survived `ls` but not `restart`; with it set the object survives.
       PERSISTENCE: "1"
-      # 3.8 is the last line that runs without LOCALSTACK_AUTH_TOKEN; 4.x requires one.
+      # 3.8 is the last release line that runs without LOCALSTACK_AUTH_TOKEN — 4.x requires one.
+      # That is also why the image is pinned by digest below rather than tracking a tag: an
+      # upgrade to 4.x would start failing health checks with an authentication error instead of
+      # failing loudly at pull time.
       DEBUG: "0"
     ports:
       # 4566 is LocalStack's native port and the one AWS_ENDPOINT_URL_S3 defaults to, so a module
