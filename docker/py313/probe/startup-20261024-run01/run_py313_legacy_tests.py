@@ -118,10 +118,8 @@ except ImportError:
     pass
 
 # --- Command-line entry -------------------------------------------------------
-# Why the __main__ guard: run_py313_pytest.py and the test-only sitecustomize.py
-# (loaded by paver's pytest child process) import this module only to apply the
-# shims above. Without the guard, that import would also start manage.py.
-# Running this file directly behaves as before.
+# Keep CLI dispatch behind __main__ so importing this module (e.g. from tests)
+# does not invoke manage.py.
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in {"lms", "cms"}:
         raise SystemExit("usage: run_py313_legacy_tests.py lms|cms <manage.py arguments>")
