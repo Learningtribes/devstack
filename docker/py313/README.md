@@ -197,3 +197,262 @@ It stays in the discovery repository because every builder here archives its own
 Moving it here would mean archiving a different repository from the one the script lives in,
 which breaks the clean-tree guarantee that makes the build reproducible, and would make a
 discovery release depend on a Devstack checkout.
+
+## Optional: XQueue sidecar
+
+`mode: "py313, optional"`. A run with `xqueue_repo` also gets one XQueue container on the
+same network, which is what the certificates pipeline posts its generation requests to. It
+reuses that run's MySQL (its own database) and takes no cache, because `xqueue/settings.py`
+declares no `CACHES`; enabling it costs one container and no extra infrastructure. Runs
+created without `xqueue_repo` keep their config hash and are unaffected.
+
+```sh
+make py313-build-xqueue XQUEUE_REPO=/path/to/xqueue
+make py313-dev-up ... XQUEUE_REPO=/path/to/xqueue \
+  XQUEUE_IMAGE=ltdps/xqueue:py313-local XQUEUE_PORT=18382
+```
+
+`py313-dev-up` builds a **missing tag** itself, from `XQUEUE_REPO`, exactly as it does for
+discovery. A `XQUEUE_IMAGE` given as `repo@sha256:<digest>` is never built: it is a published
+reference, pulled by `preflight`.
+
+`py313-start` / `py313-stop` / `py313-restart` / `py313-destroy` cover XQueue automatically:
+`lifecycle.py` enumerates it when the config carries `xqueue_repo`. The XQueue-only commands
+are `py313-shell-xqueue`, `py313-status-xqueue`, `py313-update-db-xqueue`,
+`py313-check-xqueue` and `py313-test-xqueue` (`SELECTORS="<paths>"` narrows the last one).
+
+| Item | Value | Why |
+| --- | --- | --- |
+| Container / volume / database | `<run>-xqueue`, `<run>-xqueue-data`, `xqueue_<run-id>` | Every name carries `run_id`, so `destroy_run.py` removes exactly what this run owns |
+| Loopback port | 18382 (discovery is 18381) | Config validation rejects a collision with `lms_port`, `cms_port` or `discovery_port` |
+| Network alias | `xqueue` | The LMS addresses it by hostname; an LMS already pointed at an upstream devstack needs no change |
+| Settings module | `xqueue.py313` (new, in the XQueue repository) | `xqueue.production` requires a YAML file named by `XQUEUE_CFG`; `xqueue.test_settings` hardcodes `USERS = {"test_user": ...}`, so `manage.py update_users` would ignore the account this run creates |
+| Account | one Django user `lms` | The LMS posts with it (`XQUEUE_INTERFACE.django_auth`) and the certificate agent pulls with it (`QUEUE_USER` defaults to `lms`). The password is derived from the run's startup secret (`core.xqueue_django_users`), so a committed config file carries no credential |
+| Queues | `certificates`, `test-pull` | The pull queues the production role declares; `certificates` is what the platform's `CERT_QUEUE` names. An empty `XQUEUES` makes every submission fail with "Queue not found" |
+| Health | `/xqueue/status/` returns 200 | XQueue has no `/health/` endpoint, and adding one would mean changing the application for the harness |
+| Test database | `xqueue_<run-id>_test`, granted up front, pinned through `DB_TEST_NAME` | Django's runner would otherwise create `test_<name>`, and the application account holds no global `CREATE` |
+
+The container layout matches the production role: code at `/edx/app/xqueue/xqueue`, venv at
+`/edx/app/xqueue/venvs/xqueue`. That is not cosmetic — `settings.py` computes
+`ENV_ROOT = REPO_PATH.parent` and configures a rotating file handler on `<ENV_ROOT>/log` at
+import time, so the checkout has to sit *inside* the app root for the log path to match the
+directory the image creates. The app root is a volume and therefore starts empty, so
+`install()` creates the log directory before any command runs.
+
+### Merge order with the XQueue repository
+
+Two halves, as with discovery:
+
+| Change | Lives in |
+| --- | --- |
+| `xqueue/py313.py` (the settings module), `DB_TEST_NAME` and `XQUEUE_LOG_DIR` in `test_settings.py` | the XQueue repository |
+| `core.XQUEUE_SETTINGS` / `XQUEUE_TEST_SETTINGS`, the environment file and `xqueue.py` | this repository |
+
+Neither half works alone: this sidecar sets `DJANGO_SETTINGS_MODULE=xqueue.py313`, so a run
+created before that module exists fails at `schema`.
+
+### Not covered here
+
+The sidecar proves the code runs on Python 3.13 and that the queue round trip works. It does
+not stand in for production: MySQL 5.7 -> 8.4 behaviour on the real tables, the five-second
+callback timeout, S3 and the production GPG keyring all need their own environment.
+
+## Optional: shared S3 endpoint (LocalStack)
+
+A single LocalStack container provides an S3 endpoint for every module in this stack, so no module
+has to run its own. It is a **separate compose project** from the main stack, and that is
+deliberate — see "Why it is not in the replay contract" below.
+
+### Endpoints
+
+| From | Endpoint |
+| --- | --- |
+| The host machine | `http://127.0.0.1:4566` |
+| A container on the devstack network | `http://localstack:4566` |
+
+Credentials are the LocalStack defaults — `test` / `test` — with region `us-east-1`.
+
+The `localstack` alias on the devstack network exists because the container name is
+`py313.localstack`, and Docker's embedded DNS resolves container names literally: a bare
+`localstack` would not resolve from another container.
+
+### Commands
+
+```bash
+# start
+docker compose -f docker/py313/localstack/docker-compose.yml up -d
+
+# status
+docker inspect py313.localstack --format '{{.State.Health.Status}}'
+
+# stop, keep the volume
+docker compose -f docker/py313/localstack/docker-compose.yml down
+
+# stop and drop the data
+docker compose -f docker/py313/localstack/docker-compose.yml down -v
+
+# verify the image digest still matches the reviewed value
+uv run --no-project --python 3.13 python -B docker/py313/localstack/check_digest.py
+```
+
+The devstack network it attaches to defaults to `dev313-network`, which is the run id in
+`py313-runs/dev313/config.json`. For a different run, set `DEVSTACK_NETWORK`:
+
+```bash
+DEVSTACK_NETWORK=dev314-network docker compose -f docker/py313/localstack/docker-compose.yml up -d
+```
+
+### Buckets
+
+Created by `localstack/buckets.sh` on every start, namespaced by module so two modules cannot
+overwrite or delete each other's objects:
+
+| Module | Buckets |
+| --- | --- |
+| VEDA | `veda-upload`, `veda-hotstore`, `veda-deliverable`, `veda-images`, `veda-transcripts` |
+| platform video ingest | `platform-videos` |
+| certificates | `certs` |
+
+The script uses `head-bucket` before `mb`, so restarting the container re-runs it without failing.
+
+### What each module must set
+
+| Variable | Value | Note |
+| --- | --- | --- |
+| `AWS_ENDPOINT_URL_S3` | `http://localstack:4566` | Read by **botocore**; boto3 picks it up with no code change |
+| `AWS_ACCESS_KEY_ID` | `test` | |
+| `AWS_SECRET_ACCESS_KEY` | `test` | |
+| `AWS_DEFAULT_REGION` | `us-east-1` | |
+
+**boto2 does not read `AWS_ENDPOINT_URL_S3`.** Nothing in this stack uses boto2 any more —
+`edx-certificates` moved to boto3 during the Python 3.13 port — but if a module is ever added on
+boto2, it must pass `host`, `port`, `is_secure` and `OrdinaryCallingFormat()` explicitly. `boto3`
+works through the environment variable alone.
+
+For certificates specifically, `settings.CERT_AWS_ENDPOINT` is the switch, and it also requires
+`S3_UPLOAD=true` and `CERT_BUCKET=certs`. Its default is `None`, which is boto3's "use the real AWS
+endpoint", so production behaviour is unchanged.
+
+### boto3 1.34+ checksums versus LocalStack 3.8
+
+boto3 adds a CRC32 checksum to every request by default from 1.34 onward. LocalStack 3.8 rejects
+that on `UploadPart`:
+
+```
+InvalidRequest: Checksum Type mismatch occurred, expected checksum Type: null,
+                actual checksum Type: crc32
+```
+
+Real S3 accepts it. `gen_cert._s3_client()` therefore passes
+`config=Config(request_checksum_calculation='when_required')`, which restores the pre-1.34
+behaviour. Any other module that uploads multi-part data to this endpoint needs the same setting.
+
+### Sharing one endpoint between modules
+
+The container is reachable two ways, and which one a module uses depends on its network:
+
+| From | `localstack:4566` | `host.docker.internal:4566` |
+| --- | --- | --- |
+| A container on `dev313-network` (runtime, certs, xqueue, discovery) | **works** — verified 200 | works |
+| A container on any other network, e.g. the `veda-py313` project | **no** — the name does not resolve | **works** — verified 200 |
+| The host | `127.0.0.1:4566` | n/a |
+
+The alias exists only on `dev313-network` because that is the network this compose project attaches
+to. A module in a different compose project either joins `dev313-network`, or addresses the host
+port. For a module in another project on Linux, `host.docker.internal` needs
+`--add-host host.docker.internal:host-gateway`; Docker Desktop provides it already.
+
+Verified reachable, and therefore sharing one instance today:
+
+| Container | Endpoint used | Result |
+| --- | --- | --- |
+| `dev313-runtime` | `http://localstack:4566` | 200 |
+| `dev313-certs` | `http://localstack:4566` | 200 |
+| `dev313-xqueue` | `http://localstack:4566` | 200 |
+| `dev313-discovery` | `http://localstack:4566` | 200 |
+| a container on an unrelated network | `http://host.docker.internal:4566` | 200 |
+
+All seven buckets coexist in the one instance, which is what lets the certificate path and VEDA
+write to the same server without either having to know about the other — they only share the
+endpoint and the credential pair, and the bucket namespaces keep their objects apart.
+
+### What LocalStack actually is
+
+Useful to know before debugging it, because two of the behaviours below are not obvious from the
+outside.
+
+| Property | Value |
+| --- | --- |
+| Implementation language | **Python 3.11** (`localstack-core` 3.8.1) |
+| Base image | Debian 12 (bookworm) |
+| HTTP server | Twisted 24.3.0 (`localstack-twisted` fork) |
+| Process model | one Python process: `localstack-supervisor` then `localstack.runtime.main` |
+| Bundled JDK / Node | OpenJDK 11, Node 18 — used by other AWS services, **not** by S3 |
+| Image size | 1.29 GB |
+| Memory in use, `SERVICES=s3` | **~140 MiB** measured, at 0.08% CPU idle |
+
+The 1.29 GB is disk; the running cost is about 140 MiB, which is less than any other container in
+this stack.
+
+**S3 is a first-party Python implementation, not moto.** 3.8 ships two providers:
+
+```
+localstack/services/s3/provider.py         the native one, in use
+localstack/services/s3/legacy/provider.py  the older moto-backed one
+```
+
+`config.LEGACY_V2_S3_PROVIDER` is `False`, so the native ~4,000-line provider serves requests.
+`moto-ext` is installed but only consulted for a few edge cases such as `RestoreRequest` field
+parsing. This matters in practice: the native provider is stricter about request checksums than
+moto was, which is the origin of the `UploadPart` failure documented above.
+
+### Why 3.8 and not 4.x
+
+**4.x requires `LOCALSTACK_AUTH_TOKEN`; 3.8 does not.** 3.8 is the last release line that runs
+fully without an account, which is what a development stack with no external credentials needs.
+This is also why the image is pinned to a specific digest rather than tracking `latest` — an
+upgrade to 4.x would silently start failing health checks with an auth error.
+
+### Persistence does not work on community 3.8.1 — measured
+
+`PERSISTENCE=1` is set and `/var/lib/localstack` is a named volume, but on the community edition of
+3.8.1 the S3 objects are still held in memory: an object survives `docker compose up -d` on a running
+container but is **gone after `docker compose restart`**. Measured, not assumed:
+
+| Step | Result |
+| --- | --- |
+| upload an object, `awslocal s3 ls s3://certs/` | present |
+| `docker restart py313.localstack`, wait for healthy | — |
+| `awslocal s3 ls s3://certs/` | **empty** |
+
+The volume does persist, so buckets are recreated by the init hook and any future LocalStack release
+that writes S3 state to disk will start working without a compose change. Treat this endpoint as
+**ephemeral**: re-upload whatever a test needs after a restart. Nothing in the devstack depends on
+S3 data outliving the container.
+
+The mechanism, confirmed rather than inferred from the settings: after uploading an object, a search
+of the volume for it finds nothing.
+
+```console
+$ docker exec py313.localstack awslocal s3 cp /tmp/d.txt s3://certs/disk-probe.txt
+$ docker exec py313.localstack find /var/lib/localstack -name '*disk-probe*'
+                                  # no output — the object is only in process memory
+$ docker exec py313.localstack ls -la /var/lib/localstack/state/
+                                  # exists, empty
+```
+
+So `PERSISTENCE=1` gets as far as creating the `state/` directory, but the native S3 provider of
+this release does not write object data there.
+
+### Why it is not in the replay contract
+
+`docker/py313/probe/.../replay/core.py` requires every service it manages to be pinned to an **OCI
+image index** and to be named with the run id. LocalStack publishes a **Docker manifest list**
+(`application/vnd.docker.distribution.manifest.list.v2+json`) for every tag, including 3.8, 3.8.1 and
+4.0, and `core.py:219` rejects anything that is not an OCI index. A run-scoped name would also give
+each run its own container and its own empty volume, which defeats the point of a shared endpoint.
+
+Rather than weaken that gate, this service lives outside it, and `check_digest.py` supplies the same
+discipline: the compose file must reference the image by digest, the digest must equal the value
+resolved with `docker buildx imagetools inspect`, and both platform manifests must still be published
+under it. Nothing here is ever deployed outside development.
