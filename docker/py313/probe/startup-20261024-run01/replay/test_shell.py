@@ -51,7 +51,8 @@ class ShellTests(unittest.TestCase):
                            'EDXAPP_TEST_MONGO_HOST=mongo', 'EDXAPP_TEST_MONGO_PORT=27018',
                            'NODE_OPTIONS=--max-old-space-size=2048', 'PAVER_DEVSTACK_SETTINGS=devstack_local'):
             self.assertIn(assignment, env_args)
-        self.assertIn('PYTHONPATH=/startup/settings:/edx/app/edxapp/edx-platform/ci/py313/test-stubs', env_args)
+        self.assertIn('PYTHONPATH=/startup/settings', env_args)
+        self.assertFalse(any('test-stubs' in assignment for assignment in env_args))
 
     def test_test_mongo_is_started_once_and_waited_for(self):
         listening = iter([False, False, True])
