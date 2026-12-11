@@ -20,7 +20,7 @@ from core import (APP_ROOT, SECRET_KEYS, SERVICES, capture, check_conflicts, che
                   IMAGE_LOCK_PATH, image_reference_parts, validate_image_lock, validate_network_subnet,
                   discovery_enabled, discovery_environment, discovery_lms_domain, discovery_names,
                   discovery_oidc_credentials, discovery_test_database, lms_jwt_audience, lms_jwt_issuer,
-                  docker_exec)
+                  docker_exec, normalize_host_mount_path, probe_container_engine)
 import discovery
 
 
@@ -39,6 +39,64 @@ def example(root, run_id='run44'):
         mongo_database='py313_mongo_' + run_id, cache_prefix='py313_cache_' + run_id, es_prefix='py313_es_' + run_id + '_',
         queue_prefix='py313_queue_' + run_id, course_key='course-v1:PY313+Replay_' + run_id + '+2026',
         secret_env=str(root / ('secret-' + run_id + '.env')), credentials_file=str(root / 'credentials.json'), jwt_file=str(root / 'jwt.pem'))
+
+
+class ContainerEngineTests(unittest.TestCase):
+    def test_normalize_host_mount_path_strips_docker_desktop_prefix_only(self):
+        host = '/Users/me/Workspace/platform'
+        self.assertEqual(normalize_host_mount_path('/host_mnt' + host), host)
+        self.assertEqual(normalize_host_mount_path(host), host)
+        self.assertEqual(normalize_host_mount_path(''), '')
+
+    def test_probe_classifies_podman_and_requires_compose(self):
+        # Podman Desktop's docker-compatible `version` JSON has no Platform/Components;
+        # classification uses `docker info` (buildahVersion / podman-machine-os).
+        version = subprocess.CompletedProcess(
+            [], 0, json.dumps({'Client': {'Version': '6.2.0'}, 'Server': {'Version': '6.2.1'}}), '')
+        info = subprocess.CompletedProcess(
+            [], 0, json.dumps({'host': {'buildahVersion': '1.46.0',
+                                        'distribution': {'variant': 'podman-machine-os'}}}), '')
+        compose = subprocess.CompletedProcess([], 0, '2.29.1\n', '')
+        calls = []
+
+        def runner(argv, capture_output=True, text=True):
+            calls.append(argv)
+            if argv[:2] == ['docker', 'version']:
+                return version
+            if argv[:2] == ['docker', 'info']:
+                return info
+            return compose
+
+        report = probe_container_engine(runner=runner)
+        self.assertEqual(report['kind'], 'podman')
+        self.assertEqual(report['compose_version'], '2.29.1')
+        self.assertIn('rootful', report['notes'])
+        self.assertEqual(calls[0][:2], ['docker', 'version'])
+        self.assertEqual(calls[1][:2], ['docker', 'info'])
+        self.assertEqual(calls[2][:3], ['docker', 'compose', 'version'])
+
+    def test_probe_rejects_missing_engine_or_compose(self):
+        def missing_cli(argv, capture_output=True, text=True):
+            raise FileNotFoundError(2, 'No such file or directory', 'docker')
+
+        with self.assertRaisesRegex(ValueError, 'Docker CLI not found'):
+            probe_container_engine(runner=missing_cli)
+
+        def no_engine(argv, capture_output=True, text=True):
+            return subprocess.CompletedProcess(argv, 1, '', 'Cannot connect')
+
+        with self.assertRaisesRegex(ValueError, 'Docker CLI cannot reach'):
+            probe_container_engine(runner=no_engine)
+
+        version = subprocess.CompletedProcess([], 0, json.dumps({'Server': {'Platform': {'Name': 'Docker Desktop'}}}), '')
+
+        def no_compose(argv, capture_output=True, text=True):
+            if argv[:2] == ['docker', 'version']:
+                return version
+            return subprocess.CompletedProcess(argv, 1, '', 'compose missing')
+
+        with self.assertRaisesRegex(ValueError, 'Compose v2 is required'):
+            probe_container_engine(runner=no_compose)
 
 
 class ContractTests(unittest.TestCase):
