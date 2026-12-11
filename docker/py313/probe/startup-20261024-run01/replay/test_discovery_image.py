@@ -86,7 +86,10 @@ class DiscoveryImageTests(unittest.TestCase):
 
     def test_preflight_reports_the_discovery_image_only_when_present(self):
         record = {'reference': TAG, 'image_id': 'sha256:' + 'a' * 64, 'platform': 'linux/arm64'}
+        engine = {'kind': 'podman', 'cli': 'docker', 'server_platform': 'Podman',
+                  'engine_name': 'podman', 'compose_version': '2.0.0', 'notes': 'note'}
         with (patch('core.source_repository_roots', return_value={}), patch('core.validate_path_isolation'),
+              patch('core.probe_container_engine', return_value=engine),
               patch('core.check_conflicts'), patch('core.inventory'), patch('core.docker_network_subnets',
               return_value=[]), patch('core.validate_network_subnet', return_value='10.254.44.0/24'),
               patch('core.socket.socket'), patch('core.subprocess.check_output', return_value='a' * 40),
@@ -95,4 +98,5 @@ class DiscoveryImageTests(unittest.TestCase):
             self.config['platform_commit'] = self.config['devstack_commit'] = 'a' * 40
             report = core.fresh_preflight(self.config, before_prepare=False)
         self.assertEqual(report['discovery_image'], record)
+        self.assertEqual(report['container_engine'], engine)
         self.assertNotIn('runtime_image', report)

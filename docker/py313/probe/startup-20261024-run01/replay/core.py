@@ -86,6 +86,88 @@ def fail(message):
     raise ValueError(message)
 
 
+def normalize_host_mount_path(path):
+    """Return a host path usable outside the container engine's mount namespace.
+
+    Docker Desktop on macOS reports bind sources under `/host_mnt/...`. Podman Desktop
+    and Linux report the real host path. Strip only that Desktop prefix so callers can
+    `git -C` the live Platform/theme checkout regardless of engine.
+    """
+    text = str(path or '')
+    if text.startswith('/host_mnt/'):
+        return text[len('/host_mnt'):]
+    return text
+
+
+def probe_container_engine(*, runner=subprocess.run):
+    """Verify the Docker CLI + Compose v2 talk to a usable engine; classify the backend.
+
+    The replay keeps calling `docker` / `docker compose`. Podman Desktop is supported only
+    through Docker compatibility (compatible socket + Compose). Returns a report suitable
+    for preflight evidence; raises ValueError when the CLI or Compose is missing.
+    """
+    try:
+        version = runner(['docker', 'version', '--format', '{{json .}}'], capture_output=True, text=True)
+    except FileNotFoundError:
+        fail('Docker CLI not found on PATH (install Docker Desktop, or Podman Desktop with Docker '
+             'compatibility so the `docker` shim is available)')
+    if version.returncode:
+        detail = (version.stderr or version.stdout or '').strip() or 'docker version failed'
+        fail('Docker CLI cannot reach a container engine (install Docker Desktop, or Podman '
+             'Desktop with Docker compatibility enabled): ' + detail)
+    try:
+        payload = json.loads(version.stdout)
+    except json.JSONDecodeError:
+        fail('docker version did not return JSON; check DOCKER_HOST / Docker compatibility')
+    server = payload.get('Server') or {}
+    components = server.get('Components') or []
+    engine_name = ''
+    for component in components:
+        if isinstance(component, dict) and component.get('Name') == 'Engine':
+            details = component.get('Details') or {}
+            engine_name = str(details.get('Name') or '')
+            break
+    platform_name = str(server.get('Platform', {}).get('Name') or '')
+    # Podman's `docker version` JSON has no Platform/Components; `docker info` carries
+    # buildahVersion / podman-machine-os. Docker Desktop still exposes Platform.Name.
+    info_blob = ''
+    try:
+        info = runner(['docker', 'info', '--format', '{{json .}}'], capture_output=True, text=True)
+        if info.returncode == 0:
+            info_blob = info.stdout or ''
+    except FileNotFoundError:
+        info_blob = ''
+    blob = ' '.join([engine_name, platform_name, json.dumps(server), info_blob]).lower()
+    if 'podman' in blob or 'buildahversion' in blob:
+        kind = 'podman'
+    elif 'docker desktop' in blob or 'docker-desktop' in blob:
+        kind = 'docker-desktop'
+    elif server:
+        kind = 'docker'
+    else:
+        kind = 'unknown'
+    try:
+        compose = runner(['docker', 'compose', 'version', '--short'], capture_output=True, text=True)
+    except FileNotFoundError:
+        fail('Docker CLI not found on PATH while checking Compose v2')
+    if compose.returncode:
+        detail = (compose.stderr or compose.stdout or '').strip() or 'docker compose version failed'
+        fail('Compose v2 is required (`docker compose version`). On Podman Desktop enable the '
+             'Compose extension / Docker compatibility: ' + detail)
+    return {
+        'kind': kind,
+        'cli': 'docker',
+        'server_platform': platform_name or None,
+        'engine_name': engine_name or None,
+        'compose_version': (compose.stdout or '').strip() or None,
+        'notes': (
+            'Podman Desktop: use a rootful machine, Docker-compatible socket, and recreate the '
+            'run after switching engines (volumes are not portable).'
+            if kind == 'podman' else None
+        ),
+    }
+
+
 def check_platform_layout(platform_repo):
     """Refuse a Platform that predates the layout contract or names another application root."""
     path = Path(platform_repo) / 'ci/py313/layout.py'
@@ -730,6 +812,7 @@ def ensure_discovery_image(config, *, sleep=time.sleep):
 def fresh_preflight(config, *, before_prepare):
     repositories = source_repository_roots(config)
     validate_path_isolation(config, repositories)
+    engine = probe_container_engine()
     check_conflicts(config, inventory())
     network_subnet = validate_network_subnet(config['network_subnet'], docker_network_subnets())
     if before_prepare:
@@ -752,7 +835,7 @@ def fresh_preflight(config, *, before_prepare):
     check_platform_layout(config['platform_repo'])
     report = {'configuration_sha256': config_hash(config), 'run_id': config['run_id'],
               'ports_available': True, 'resources_absent': True, 'network_subnet': network_subnet,
-              'commits': commits(config)}
+              'commits': commits(config), 'container_engine': engine}
     runtime_image = ensure_runtime_image(config)
     if runtime_image:
         report['runtime_image'] = runtime_image

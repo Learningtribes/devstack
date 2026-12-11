@@ -178,7 +178,10 @@ class LockedRuntimeTests(unittest.TestCase):
     def test_preflight_reports_runtime_image_only_for_locked_reference(self):
         record = {'reference': REFERENCE, 'image_id': 'sha256:' + 'b' * 64, 'repo_digests': [REFERENCE],
                   'platform': 'linux/arm64'}
+        engine = {'kind': 'docker-desktop', 'cli': 'docker', 'server_platform': 'Docker Desktop',
+                  'engine_name': None, 'compose_version': '2.0.0', 'notes': None}
         with (patch('core.source_repository_roots', return_value={}), patch('core.validate_path_isolation'),
+              patch('core.probe_container_engine', return_value=engine),
               patch('core.check_conflicts'), patch('core.inventory'), patch('core.docker_network_subnets',
               return_value=[]), patch('core.validate_network_subnet', return_value='10.254.44.0/24'),
               patch('core.socket.socket'), patch('core.subprocess.check_output', return_value='a' * 40),
@@ -187,6 +190,7 @@ class LockedRuntimeTests(unittest.TestCase):
             self.config['platform_commit'] = self.config['devstack_commit'] = 'a' * 40
             report = core.fresh_preflight(self.config, before_prepare=False)
         self.assertEqual(report['runtime_image'], record)
+        self.assertEqual(report['container_engine'], engine)
         layout.assert_called_once_with(self.config['platform_repo'])
 
 
