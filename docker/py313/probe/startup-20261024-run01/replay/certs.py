@@ -9,10 +9,10 @@ It is a third sidecar, but it differs from the other two in every direction that
 
   * **It has no database.** Its state is XQueue's queue and the platform's certificate rows, so it
     mounts neither MySQL nor memcached and needs no schema stage.
-  * **It publishes a directory rather than merely answering HTTP.** With no bucket available, the
-    agent writes the PDF under `CERT_WEB_ROOT` and records a `download_url` that points at it. A
-    second process in the same container serves that directory, so the learner's link resolves
-    instead of pointing at a dead path.
+  * **It uploads to S3, and a run's S3 is the shared LocalStack.** The agent has no other
+    destination; the run points it at `localstack:4566` through auth.json and records a
+    `download_url` the host can open. LocalStack is not started or stopped by a run, so `services`
+    refuses to start the agent until the bucket answers from inside this container.
   * **It needs a signing key.** Production's keyring is not available, so `key()` generates a
     throwaway one at install time. Signing is therefore exercised on every certificate rather than
     switched off, which is the only way the signing path is covered at all.
@@ -30,11 +30,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from core import (CERTS_APP_ROOT, CERTS_AUTH_PATH, CERTS_DOWNLOAD_PORT, CERTS_ENV_PATH, CERTS_GPG_DIR,
-                  CERTS_LOG_DIR, CERTS_MOUNT, CERTS_PYTHON, CERTS_QUEUE_NAME, CERTS_REQUIREMENTS,
+from core import (CERTS_APP_ROOT, CERTS_AUTH_PATH, CERTS_BUCKET, CERTS_DOWNLOAD_PORT, CERTS_ENV_PATH,
+                  CERTS_GPG_DIR, CERTS_LOG_DIR, CERTS_MOUNT, CERTS_PYTHON, CERTS_QUEUE_NAME, CERTS_REQUIREMENTS,
                   CERTS_TEMPLATE_DIR, CERTS_TEMPLATE_SOURCE, CERTS_TEST_REQUIREMENTS, CERTS_VENV,
                   CERTS_WEB_ROOT, LMS_RUNSERVER_PORT, LMS_TLS_CERT_DIR, LMS_TLS_PORT, LMS_TLS_PROXY,
-                  capture, certs_auth,
+                  LOCALSTACK_ENDPOINT, capture, certs_auth,
                   certs_enabled, certs_environment, certs_names, certs_url, config_hash, docker_exec,
                   environment, fail, load_config, ownership, require_protected)
 
@@ -239,8 +239,8 @@ def check(config, *, evidence=False):
     """Import the agent on this interpreter with this settings module; a syntax error shows up here."""
     define(config)
     probe = ("import settings, gen_cert, certificate_agent\n"
-             "print('settings module OK; QUEUE_NAME=%s S3_UPLOAD=%s COPY_TO_WEB_ROOT=%s' % ("
-             "settings.QUEUE_NAME, settings.S3_UPLOAD, settings.COPY_TO_WEB_ROOT))\n")
+             "print('settings module OK; QUEUE_NAME=%s CERT_BUCKET=%s CERT_AWS_ENDPOINT=%s' % ("
+             "settings.QUEUE_NAME, settings.CERT_BUCKET, settings.CERT_AWS_ENDPOINT))\n")
     argv = exec_argv(config, CERTS_PYTHON, '-c', probe)
     if evidence:
         capture(config, 'check-certs', argv)
@@ -361,9 +361,37 @@ def start_tls_proxy(config):
         time.sleep(0.5)
 
 
+BUCKET_PROBE = (
+    'import sys, urllib.request\n'
+    'try:\n'
+    '    print(urllib.request.urlopen(sys.argv[1], timeout=5).status)\n'
+    'except Exception as error:\n'
+    '    print(getattr(error, "code", error))\n'
+)
+
+
+def require_localstack(config):
+    """Fail unless the shared LocalStack bucket answers from inside the certificates container.
+
+    LocalStack belongs to its own compose project, not to a run, so nothing here can start it. Asking
+    from the agent's own container proves the three things the agent needs at once: the container is
+    up, it is on this run's network under the `localstack` alias, and the bucket exists.
+    """
+    url = LOCALSTACK_ENDPOINT + '/' + CERTS_BUCKET
+    result = subprocess.run(exec_argv(config, CERTS_PYTHON, '-c', BUCKET_PROBE, url),
+                            capture_output=True, text=True, env=environment(config))
+    answer = result.stdout.strip() or result.stderr.strip()
+    if answer != '200':
+        fail('LocalStack bucket %s is not reachable from the certificates container (%s). It is shared and '
+             'is not started by a run; start it on this run\'s network with: DEVSTACK_NETWORK=%s docker '
+             'compose -f docker/py313/localstack/docker-compose.yml up -d'
+             % (url, answer or 'no answer', config['network']))
+
+
 def services(config):
     """Start the TLS terminator, the download server and the agent loop."""
     define(config)
+    require_localstack(config)
     start_tls_proxy(config)
     start_download_server(config)
     wait_for_download_server(config)

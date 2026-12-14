@@ -329,9 +329,16 @@ The script uses `head-bucket` before `mb`, so restarting the container re-runs i
 boto2, it must pass `host`, `port`, `is_secure` and `OrdinaryCallingFormat()` explicitly. `boto3`
 works through the environment variable alone.
 
-For certificates specifically, `settings.CERT_AWS_ENDPOINT` is the switch, and it also requires
-`S3_UPLOAD=true` and `CERT_BUCKET=certs`. Its default is `None`, which is boto3's "use the real AWS
-endpoint", so production behaviour is unchanged.
+For certificates specifically, `settings.CERT_AWS_ENDPOINT` is the switch. The replay writes it, with
+the credential pair and region, into the run's `auth.json` (that is the file `settings.py` reads it
+from), and writes `CERT_BUCKET=certs` and a host-side `http://127.0.0.1:4566/certs` download URL into
+`env.json`. Its default is `None`, which is boto3's "use the real AWS endpoint", so a Stage or
+Production deployment, which never sets it, uploads to S3 and behaviour is unchanged.
+
+LocalStack is still not started by a run. `certs.py services` asks for the `certs` bucket from inside
+the certificates container first and stops with the command to start it when it does not answer.
+`new_run.py` records the XQueue and certificates checkouts' commits (`xqueue_commit`, `certs_commit`)
+and, like the platform, refuses a dirty tracked tree.
 
 ### boto3 1.34+ checksums versus LocalStack 3.8
 

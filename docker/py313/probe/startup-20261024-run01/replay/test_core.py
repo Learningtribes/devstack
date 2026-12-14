@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import run as replay_run
 import audit_and_collect
@@ -179,7 +179,7 @@ class ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'requires xqueue_repo'):
             load_config(self.path)
 
-    def test_certs_derives_its_resources_and_publishes_the_documents(self):
+    def test_certs_derives_its_resources(self):
         self.config['xqueue_repo'] = str(self.root / 'xqueue')
         self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
         self.config['certs_repo'] = str(self.root / 'certs')
@@ -189,8 +189,6 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(certs_names(loaded), {'container': 'run44' + '-certs',
                                                'volume': 'run44' + '-certs-data'})
         self.assertEqual(loaded['certs_port'], 18383)
-        self.assertEqual(certs.destroy_plan(loaded), (['run44-certs'], ['run44-certs-data']))
-        # No bucket in a local run: the agent publishes into a directory something must serve.
         self.assertEqual(certs.destroy_plan(loaded), (['run44-certs'], ['run44-certs-data']))
 
     def test_certs_settings_land_in_the_file_settings_py_actually_reads(self):
@@ -207,23 +205,93 @@ class ContractTests(unittest.TestCase):
         # The account is in the auth file because that is where settings.py reads it.
         self.assertEqual(certs_auth(loaded)['QUEUE_USER'], 'lms')
 
-    def test_certs_publishes_the_url_it_records_on_every_certificate(self):
-        """`download_url` is built from CERT_DOWNLOAD_URL, so the published port has to match it."""
+    def certs_run(self):
         self.config['xqueue_repo'] = str(self.root / 'xqueue')
         self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
         self.config['certs_repo'] = str(self.root / 'certs')
         self.config['certs_image'] = 'ltdps/certs:py313-local'
         self.write()
-        loaded = load_config(self.path)
+        return load_config(self.path)
+
+    def test_certs_records_a_download_url_the_host_can_open(self):
+        """The agent has no destination but S3, so the URL it records is the host-side bucket address.
+
+        `localstack:4566` only resolves inside the devstack network, so using it would hand a learner a
+        link their browser cannot follow."""
+        loaded = self.certs_run()
         env = certs_environment(loaded)
-        self.assertEqual(env['S3_UPLOAD'], False)
-        self.assertEqual(env['COPY_TO_WEB_ROOT'], True)
-        self.assertEqual(env['CERT_DOWNLOAD_URL'], certs_url(loaded))
-        self.assertEqual(env['CERT_VERIFY_URL'], certs_url(loaded))
+        self.assertEqual(env['CERT_BUCKET'], 'certs')
+        for key in ('CERT_DOWNLOAD_URL', 'CERT_VERIFY_URL', 'CERT_URL'):
+            self.assertEqual(env[key], 'http://127.0.0.1:4566/certs')
+        for removed in ('S3_UPLOAD', 'COPY_TO_WEB_ROOT', 'CERT_WEB_ROOT'):
+            self.assertNotIn(removed, env)
         # One queue name, agreed with the platform's CERT_QUEUE and the production role.
         self.assertEqual(env['QUEUE_NAME'], 'certificates')
         # The agent reaches XQueue by its network alias, never by the host loopback port.
         self.assertEqual(env['QUEUE_URL'], 'http://' + 'xqueue' + ':8000')
+
+    def test_certs_reaches_localstack_only_through_this_runs_auth_file(self):
+        """settings.py reads the endpoint and credentials from auth.json. Nothing outside a run's
+        generated files sets them, so a deployment that never does keeps the real AWS default."""
+        loaded = self.certs_run()
+        auth = certs_auth(loaded)
+        self.assertEqual(auth['CERT_AWS_ENDPOINT'], 'http://localstack:4566')
+        self.assertEqual(auth['CERT_AWS_REGION'], 'us-east-1')
+        self.assertEqual((auth['CERT_AWS_ID'], auth['CERT_AWS_KEY']), ('test', 'test'))
+        self.assertNotIn('CERT_AWS_ENDPOINT', certs_environment(loaded))
+
+    def test_certs_check_probe_reads_only_settings_the_agent_still_has(self):
+        """`check` printed S3_UPLOAD and COPY_TO_WEB_ROOT, which settings.py no longer defines."""
+        loaded = self.certs_run()
+        with patch('certs.subprocess.run') as run, patch('certs.ownership'):
+            run.return_value = Mock(returncode=0, stdout='', stderr='')
+            certs.check(loaded)
+        probe = run.call_args.args[0][-1]
+        for removed in ('S3_UPLOAD', 'COPY_TO_WEB_ROOT'):
+            self.assertNotIn(removed, probe)
+        self.assertIn('settings.CERT_AWS_ENDPOINT', probe)
+
+    def test_certs_services_refuse_to_start_when_localstack_is_not_reachable(self):
+        loaded = self.certs_run()
+        with patch('certs.subprocess.run') as run, patch('certs.ownership'):
+            run.return_value = Mock(returncode=0, stdout='<urlopen error [Errno -2]>\n', stderr='')
+            with self.assertRaisesRegex(ValueError, 'DEVSTACK_NETWORK=' + re.escape(loaded['network'])):
+                certs.require_localstack(loaded)
+        asked = run.call_args.args[0]
+        self.assertEqual(asked[-1], 'http://localstack:4566/certs')
+
+    def test_certs_services_accept_a_reachable_bucket(self):
+        loaded = self.certs_run()
+        with patch('certs.subprocess.run') as run, patch('certs.ownership'):
+            run.return_value = Mock(returncode=0, stdout='200\n', stderr='')
+            certs.require_localstack(loaded)
+
+    def test_certs_services_check_localstack_before_starting_anything(self):
+        loaded = self.certs_run()
+        with patch('certs.require_localstack', side_effect=ValueError('no localstack')), \
+                patch('certs.start_tls_proxy') as tls, patch('certs.start_agent') as agent:
+            with self.assertRaisesRegex(ValueError, 'no localstack'):
+                certs.services(loaded)
+        tls.assert_not_called()
+        agent.assert_not_called()
+
+    def test_certs_and_xqueue_commits_must_be_full_commit_ids(self):
+        self.config['xqueue_repo'] = str(self.root / 'xqueue')
+        self.config['xqueue_image'] = 'ltdps/xqueue:py313-local'
+        self.config['xqueue_commit'] = 'abc123'
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'xqueue_commit'):
+            load_config(self.path)
+        self.config['xqueue_commit'] = 'a' * 40
+        self.config['certs_repo'] = str(self.root / 'certs')
+        self.config['certs_image'] = 'ltdps/certs:py313-local'
+        self.config['certs_commit'] = 'xyz'
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'certs_commit'):
+            load_config(self.path)
+        self.config['certs_commit'] = 'b' * 40
+        self.write()
+        load_config(self.path)
 
     def test_all_three_participants_agree_on_the_queue_credential(self):
         """The LMS posts, the agent pulls, XQueue verifies: a mismatch is a 401 in the middle."""

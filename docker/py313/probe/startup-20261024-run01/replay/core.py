@@ -147,13 +147,25 @@ CERTS_TEST_REQUIREMENTS = 'test_requirements.txt'
 # port makes the learner's download link resolve instead of pointing at a dead path.
 CERTS_DOWNLOAD_PORT = 18080
 CERTS_QUEUE_NAME = 'certificates'
+# The shared LocalStack S3 endpoint (docker/py313/localstack). It is owned by its own compose project,
+# not by a run: every module on the devstack network reaches it by the `localstack` alias, and the
+# host reaches it on the published loopback port. Development only: nothing here is ever deployed, and
+# the agent's own default (`CERT_AWS_ENDPOINT = None`) is the real AWS endpoint.
+LOCALSTACK_CONTAINER = 'py313.localstack'
+LOCALSTACK_ENDPOINT = 'http://localstack:4566'
+LOCALSTACK_HOST_ENDPOINT = 'http://127.0.0.1:4566'
+LOCALSTACK_REGION = 'us-east-1'
+# LocalStack's documented default credential pair, not a secret.
+LOCALSTACK_CREDENTIAL = 'test'
+# Created by localstack/buckets.sh.
+CERTS_BUCKET = 'certs'
 # settings.py reads `ENV_ROOT/env.json` and `ENV_ROOT/auth.json` and nothing else, and ENV_ROOT is
 # the app root, so the two files are mounted at those exact names rather than through a variable.
 CERTS_ENV_PATH = CERTS_APP_ROOT + '/env.json'
 CERTS_AUTH_PATH = CERTS_APP_ROOT + '/auth.json'
 OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database',
-            'xqueue_repo', 'xqueue_image', 'xqueue_port', 'xqueue_database',
-            'certs_repo', 'certs_image', 'certs_port', 'certs_key_id'}
+            'xqueue_repo', 'xqueue_image', 'xqueue_port', 'xqueue_database', 'xqueue_commit',
+            'certs_repo', 'certs_image', 'certs_port', 'certs_key_id', 'certs_commit'}
 REQUIRED = {'run_id', 'evidence_dir', 'export_dir', 'platform_repo', 'platform_commit',
             'devstack_repo', 'devstack_commit', 'theme_commit', 'runtime_container', 'runtime_volume',
             'network', 'network_subnet', 'services', 'images', 'lms_port', 'cms_port', 'database', 'test_database', 'mongo_database',
@@ -504,6 +516,8 @@ def validate_xqueue(config):
     repo = Path(config['xqueue_repo'])
     if not repo.is_absolute() or '..' in repo.parts:
         fail('Expected absolute normalized path: xqueue_repo')
+    if 'xqueue_commit' in config and not re.fullmatch(r'[0-9a-f]{40}', str(config['xqueue_commit'])):
+        fail('Invalid xqueue_commit: expected a full 40-character commit id')
     if 'xqueue_image' not in config:
         fail('xqueue_repo requires xqueue_image')
     image = config['xqueue_image']
@@ -591,6 +605,8 @@ def validate_certs(config):
     repo = Path(config['certs_repo'])
     if not repo.is_absolute() or '..' in repo.parts:
         fail('Expected absolute normalized path: certs_repo')
+    if 'certs_commit' in config and not re.fullmatch(r'[0-9a-f]{40}', str(config['certs_commit'])):
+        fail('Invalid certs_commit: expected a full 40-character commit id')
     if 'certs_image' not in config:
         fail('certs_repo requires certs_image')
     image = config['certs_image']
@@ -629,20 +645,19 @@ def certs_url(config):
 
 
 def certs_environment(config):
-    """The agent's env.json: queue location, storage mode and the URLs it writes into certificates.
+    """The agent's env.json: queue location, bucket and the URLs it writes into certificates.
 
-    `S3_UPLOAD` is off and `COPY_TO_WEB_ROOT` is on because a local run has no bucket. The published
-    directory is what makes `download_url` resolve; without it the certificate would record a URL
-    nothing serves.
+    S3 is the agent's only destination; a run points it at the shared LocalStack through
+    `certs_auth`. The URLs are the host-side, path-style address of the bucket, because that is what
+    a learner's browser can reach: `localstack:4566` only resolves inside the devstack network. The
+    agent uses a configured URL as is when an endpoint is set, instead of deriving an AWS one.
     """
-    base = certs_url(config)
+    base = LOCALSTACK_HOST_ENDPOINT + '/' + CERTS_BUCKET
     return {
         'QUEUE_NAME': CERTS_QUEUE_NAME,
         'QUEUE_URL': 'http://' + XQUEUE_ALIAS + ':' + str(XQUEUE_RUNSERVER_PORT),
         'QUEUE_POLL_FREQUENCY': 2,
-        'S3_UPLOAD': False,
-        'COPY_TO_WEB_ROOT': True,
-        'CERT_WEB_ROOT': CERTS_WEB_ROOT,
+        'CERT_BUCKET': CERTS_BUCKET,
         'CERT_DOWNLOAD_URL': base,
         'CERT_VERIFY_URL': base,
         'CERT_URL': base,
@@ -656,14 +671,20 @@ def certs_environment(config):
 
 
 def certs_auth(config):
-    """The agent's auth.json: the queue account it logs in with.
+    """The agent's auth.json: the queue account it logs in with, and where its S3 is.
 
     The same `lms` account the platform posts with, derived once per run, so the two halves cannot
-    drift and no credential has to be written into a committed config file.
+    drift and no credential has to be written into a committed config file. `CERT_AWS_ENDPOINT` and
+    the credential pair are read from this file, not env.json, and setting the endpoint here is the
+    only thing that sends uploads to LocalStack: a deployment that never sets it uses real AWS.
     """
     return {
         'QUEUE_USER': 'lms',
         'QUEUE_PASS': xqueue_django_users(config)['lms'],
+        'CERT_AWS_ENDPOINT': LOCALSTACK_ENDPOINT,
+        'CERT_AWS_REGION': LOCALSTACK_REGION,
+        'CERT_AWS_ID': LOCALSTACK_CREDENTIAL,
+        'CERT_AWS_KEY': LOCALSTACK_CREDENTIAL,
         # auth.json, not env.json: `settings.py` reads CERT_TEMPLATE_DIR inside the auth.json block,
         # so putting it in env.json silently leaves the compiled-in platform path in force.
         'CERT_TEMPLATE_DIR': CERTS_TEMPLATE_DIR,

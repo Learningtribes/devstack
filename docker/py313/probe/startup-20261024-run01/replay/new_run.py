@@ -134,11 +134,17 @@ def discovery_keys(args):
 
 
 def xqueue_keys(args):
-    """Optional XQueue sidecar keys; omitted entirely when --xqueue-repo is absent."""
+    """Optional XQueue sidecar keys; omitted entirely when --xqueue-repo is absent.
+
+    The commit is recorded so a run's evidence says which XQueue it exercised; like the platform's, it
+    must come from a clean checkout.
+    """
     repo = getattr(args, 'xqueue_repo', None)
     if not repo:
         return {}
-    keys = {'xqueue_repo': str(Path(repo).resolve()), 'xqueue_image': args.xqueue_image}
+    repo = str(Path(repo).resolve())
+    keys = {'xqueue_repo': repo, 'xqueue_image': args.xqueue_image,
+            'xqueue_commit': clean_head(repo, None, 'XQueue')}
     if getattr(args, 'xqueue_port', None):
         keys['xqueue_port'] = args.xqueue_port
     return keys
@@ -149,7 +155,9 @@ def certs_keys(args):
     repo = getattr(args, 'certs_repo', None)
     if not repo:
         return {}
-    keys = {'certs_repo': str(Path(repo).resolve()), 'certs_image': args.certs_image}
+    repo = str(Path(repo).resolve())
+    keys = {'certs_repo': repo, 'certs_image': args.certs_image,
+            'certs_commit': clean_head(repo, None, 'Certificates agent')}
     if getattr(args, 'certs_port', None):
         keys['certs_port'] = args.certs_port
     if getattr(args, 'certs_key_id', None):
