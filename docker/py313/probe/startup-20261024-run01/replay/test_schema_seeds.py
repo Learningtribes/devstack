@@ -10,6 +10,7 @@ import unittest
 
 SCHEMA = Path(__file__).with_name('replay_after_install.py')
 LEARNING_PATH_SEED = '/startup/seed_learning_path_config.py'
+EDXVAL_PROFILE_SEED = '/startup/seed_edxval_profiles.py'
 
 
 def _is_phase_check(test, phase):
@@ -42,6 +43,9 @@ class SchemaPhaseSeedTests(unittest.TestCase):
 
     def test_the_learning_path_configuration_is_seeded(self):
         self.assertIn(LEARNING_PATH_SEED, self.calls.values())
+
+    def test_the_edxval_profiles_are_seeded(self):
+        self.assertIn(EDXVAL_PROFILE_SEED, self.calls.values())
 
     def test_every_seed_has_its_own_evidence_label(self):
         labels = [label for label, _ in _shell_calls(_schema_body(ast.parse(SCHEMA.read_text())))]

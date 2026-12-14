@@ -34,6 +34,8 @@ def main():
         # Learning Paths read three LMS rows that no migration creates: the catalog service
         # user the program indexer resolves, and the two feature-configuration models.
         shell(config, 'lms', 'learning-path-config', '/startup/seed_learning_path_config.py')
+        # edxval's default profiles are a data migration, and this schema never runs migrations.
+        shell(config, 'lms', 'edxval-profiles', '/startup/seed_edxval_profiles.py')
         shell(config, 'lms', 'site-themes', '/startup/seed_themes.py')
         for system in ('lms', 'cms'):
             manage(config, system, system + '-check', ['check'])
