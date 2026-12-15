@@ -561,6 +561,20 @@ def xqueue_test_database(config):
     return config['xqueue_database'] + XQUEUE_TEST_DATABASE_SUFFIX
 
 
+def xqueue_secret_key(config):
+    """Django SECRET_KEY for this run's XQueue sidecar, derived from the run startup secret.
+
+    Same pattern as discovery_oidc_credentials: per-run, never committed, stable for the life of the
+    run. LMS and the certificates agent do not use this value; they authenticate with USERS /
+    QUEUE_PASS.
+    """
+    secret = secret_values(config).get('BRINGUP_STARTUP_SECRET_KEY', '')
+    if not secret:
+        fail('The run has no BRINGUP_STARTUP_SECRET_KEY to derive XQUEUE_SECRET_KEY from')
+    salt = 'py313.replay.xqueue-secret-key:'
+    return hashlib.sha256((salt + secret).encode('utf-8')).hexdigest()
+
+
 def xqueue_django_users(config):
     """The account the queue is protected with, shared by all three participants.
 
@@ -591,6 +605,7 @@ def xqueue_environment(config):
         # production role default; `manage.py update_users` reads this JSON blob.
         'USERS': '{"lms":"%s"}' % users['lms'],
         'XQUEUES': json.dumps(XQUEUE_QUEUES),
+        'XQUEUE_SECRET_KEY': xqueue_secret_key(config),
         # `test_settings` would otherwise rotate its log into the bind-mounted checkout.
         'XQUEUE_LOG_DIR': XQUEUE_LOG_DIR,
     }

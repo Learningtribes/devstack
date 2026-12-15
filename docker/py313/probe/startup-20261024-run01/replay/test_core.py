@@ -321,6 +321,7 @@ class ContractTests(unittest.TestCase):
         # The running server uses its own settings module: the test module hardcodes
         # USERS = {'test_user': ...} and a test queue, so `update_users` would ignore ours.
         self.assertEqual(env['DJANGO_SETTINGS_MODULE'], 'xqueue.py313')
+        self.assertEqual(len(env['XQUEUE_SECRET_KEY']), 64)
         # xqueue/settings.py defines no CACHES, so mounting memcached would be a dead container.
         self.assertNotIn('CACHE_LOCATION', env)
 
