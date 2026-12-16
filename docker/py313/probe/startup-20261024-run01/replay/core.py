@@ -75,7 +75,97 @@ DISCOVERY_ALIAS = 'discovery'
 # Secrets reach the container as a mounted 0600 env file that the entrypoint sources, so no password ever
 # appears in a docker argv (same reasoning as the platform's name-only `docker exec -e KEY`).
 DISCOVERY_ENV_MOUNT = '/private/discovery.env'
-OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database'}
+# Optional XQueue sidecar. XQueue is the HTTP front end the LMS posts certificate requests to, so the
+# certificates pipeline cannot be exercised end to end without it. Like discovery it reuses this run's MySQL
+# and adds a single container.
+XQUEUE_DEFAULT_PORT = 18382
+XQUEUE_CONTAINER_SUFFIX = '-xqueue'
+XQUEUE_VOLUME_SUFFIX = '-xqueue-data'
+XQUEUE_APP_ROOT = '/edx/app/xqueue'
+# Same layout as the production role: the checkout sits *inside* the app root, so
+# settings.py's `ENV_ROOT = REPO_PATH.parent` resolves to the app root and its log
+# directory matches the one the image creates. Mounting elsewhere moves the log path.
+XQUEUE_MOUNT = XQUEUE_APP_ROOT + '/xqueue'
+XQUEUE_VENV = XQUEUE_APP_ROOT + '/venvs/xqueue'
+XQUEUE_PYTHON = XQUEUE_VENV + '/bin/python'
+XQUEUE_SETTINGS = 'xqueue.py313'
+XQUEUE_TEST_SETTINGS = 'xqueue.test_settings'
+XQUEUE_LOCK = 'requirements/py313/local.txt'
+XQUEUE_TEST_LOCK = 'requirements/py313/test.txt'
+XQUEUE_TEST_DATABASE_SUFFIX = '_test'
+# Network alias the LMS posts submissions to. Upstream devstack names the container `xqueue`, so keeping
+# the same alias means an LMS pointed at an existing devstack needs no change.
+XQUEUE_ALIAS = 'xqueue'
+# The port XQueue's runserver binds inside its own container; the published host port is separate.
+XQUEUE_RUNSERVER_PORT = 8000
+# The port the Platform's runserver binds inside the runtime container.
+LMS_RUNSERVER_PORT = 18000
+# The platform always builds an `https` callback when DEBUG is off, which is what production wants
+# (nginx terminates TLS) and what the runserver cannot answer. A terminator inside the runtime
+# container speaks TLS on this port and forwards to the plain-HTTP LMS, so the callback lands
+# without changing the application's behaviour for the rest of the run.
+LMS_TLS_PORT = 18443
+# Copied in rather than read from the mounted replay: the run's export is a frozen snapshot taken at
+# `prepare` time, so a run created before this file existed would not have it. Copying keeps the
+# terminator available to any run age.
+LMS_TLS_PROXY = '/tmp/py313-tls-proxy.py'
+LMS_TLS_CERT_DIR = APP_STATE + '/tls'
+XQUEUE_ENV_MOUNT = '/private/xqueue.env'
+# The base settings module already writes to ENV_ROOT/log, i.e. this exact directory, and it
+# lives in the venv volume so logs survive a container restart.
+XQUEUE_LOG_DIR = XQUEUE_APP_ROOT + '/log'
+# Pull queues this run accepts; `None` means the result is posted back to the submission's
+# `lms_callback_url` instead of being fetched by an external grader. The production role
+# declares exactly these (`XQUEUE_QUEUES` in the configuration repo), with `certificates` the
+# one the LMS posts every generation request to (`CERT_QUEUE`).
+XQUEUE_QUEUES = {'certificates': None, 'test-pull': None}
+# Optional certificates-agent sidecar. This is the process that actually turns a queued request into a
+# PDF: the LMS posts to XQueue, and nothing renders unless something pulls from that queue. Like the
+# others it owns one container and reuses the run's network; it needs no database of its own, because
+# every piece of state it cares about lives in XQueue and in the platform's certificate rows.
+CERTS_DEFAULT_PORT = 18383
+CERTS_CONTAINER_SUFFIX = '-certs'
+CERTS_VOLUME_SUFFIX = '-certs-data'
+CERTS_APP_ROOT = '/edx/app/certs'
+# Same layout as the production role: the checkout sits *inside* the app root, because
+# settings.py computes `ENV_ROOT = REPO_PATH.parent` and reads env.json/auth.json from there.
+CERTS_MOUNT = CERTS_APP_ROOT + '/certificates'
+CERTS_VENV = CERTS_APP_ROOT + '/venvs/certs'
+CERTS_PYTHON = CERTS_VENV + '/bin/python'
+CERTS_GPG_DIR = CERTS_APP_ROOT + '/gnupg'
+CERTS_WEB_ROOT = CERTS_APP_ROOT + '/www-data'
+CERTS_LOG_DIR = CERTS_APP_ROOT + '/log'
+# The theme PDF template. Production reads it from the mounted theme (`COMPREHENSIVE_THEME_DIRS`), and
+# this theme ships none, so the platform's own copy is the source: it is the file production falls back
+# to as well. Mounted read-only at a stable path and named through CERT_TEMPLATE_DIR.
+CERTS_TEMPLATE_SOURCE = 'lms/static/certificates'
+CERTS_TEMPLATE_DIR = CERTS_APP_ROOT + '/certificate-templates'
+CERTS_REQUIREMENTS = 'requirements.txt'
+CERTS_TEST_REQUIREMENTS = 'test_requirements.txt'
+# `copy_to_web_root` publishes to <CERT_WEB_ROOT>/downloads/<uuid>/<file> and the certificate's
+# `download_url` is <CERT_DOWNLOAD_URL>/downloads/<uuid>/<file>, so serving the web root on this
+# port makes the learner's download link resolve instead of pointing at a dead path.
+CERTS_DOWNLOAD_PORT = 18080
+CERTS_QUEUE_NAME = 'certificates'
+# The shared LocalStack S3 endpoint (docker/py313/localstack). It is owned by its own compose project,
+# not by a run: every module on the devstack network reaches it by the `localstack` alias, and the
+# host reaches it on the published loopback port. Development only: nothing here is ever deployed, and
+# the agent's own default (`CERT_AWS_ENDPOINT = None`) is the real AWS endpoint.
+LOCALSTACK_CONTAINER = 'py313.localstack'
+LOCALSTACK_ENDPOINT = 'http://localstack:4566'
+LOCALSTACK_HOST_ENDPOINT = 'http://127.0.0.1:4566'
+LOCALSTACK_REGION = 'us-east-1'
+# LocalStack's documented default credential pair, not a secret.
+LOCALSTACK_CREDENTIAL = 'test'
+# Created by localstack/buckets.sh.
+CERTS_BUCKET = 'certs'
+# settings.py reads `ENV_ROOT/env.json` and `ENV_ROOT/auth.json` and nothing else, and ENV_ROOT is
+# the app root, so the two files are mounted at those exact names rather than through a variable.
+CERTS_ENV_PATH = CERTS_APP_ROOT + '/env.json'
+CERTS_AUTH_PATH = CERTS_APP_ROOT + '/auth.json'
+OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database',
+            'xqueue_repo', 'xqueue_image', 'xqueue_port', 'xqueue_database', 'xqueue_commit',
+            'certs_repo', 'certs_image', 'certs_port', 'certs_key_id', 'certs_commit'}
 REQUIRED = {'run_id', 'evidence_dir', 'export_dir', 'platform_repo', 'platform_commit',
             'devstack_repo', 'devstack_commit', 'theme_commit', 'runtime_container', 'runtime_volume',
             'network', 'network_subnet', 'services', 'images', 'lms_port', 'cms_port', 'database', 'test_database', 'mongo_database',
@@ -461,6 +551,10 @@ def load_config(path):
         fail('Course key must be explicit and contain run_id')
     if discovery_enabled(config):
         validate_discovery(config)
+    if xqueue_enabled(config):
+        validate_xqueue(config)
+    if certs_enabled(config):
+        validate_certs(config)
     return config
 
 
@@ -493,6 +587,205 @@ def validate_discovery(config):
 
 def discovery_enabled(config):
     return 'discovery_repo' in config
+
+
+def xqueue_enabled(config):
+    return 'xqueue_repo' in config
+
+
+def validate_xqueue(config):
+    """Validate and default the optional XQueue sidecar; absent keys leave an existing run untouched."""
+    repo = Path(config['xqueue_repo'])
+    if not repo.is_absolute() or '..' in repo.parts:
+        fail('Expected absolute normalized path: xqueue_repo')
+    if 'xqueue_commit' in config and not re.fullmatch(r'[0-9a-f]{40}', str(config['xqueue_commit'])):
+        fail('Invalid xqueue_commit: expected a full 40-character commit id')
+    if 'xqueue_image' not in config:
+        fail('xqueue_repo requires xqueue_image')
+    image = config['xqueue_image']
+    if not isinstance(image, str) or not image or any(x.isspace() for x in image):
+        fail('Invalid image: xqueue_image')
+    if not (image_reference_parts(image) or image.startswith('sha256:') or IMAGE_TAG_RE.fullmatch(image)):
+        fail('xqueue_image must be repository@sha256 digest, a local sha256 image ID, or a repository:tag')
+    port = config.setdefault('xqueue_port', XQUEUE_DEFAULT_PORT)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        fail('Invalid port: xqueue_port')
+    reserved = [config['lms_port'], config['cms_port']]
+    if 'discovery_port' in config:
+        reserved.append(config['discovery_port'])
+    if port in reserved:
+        fail('xqueue_port must differ from lms_port, cms_port and discovery_port')
+    database = config.setdefault('xqueue_database', 'xqueue_' + config['run_id'])
+    if not re.fullmatch(r'[a-z][a-z0-9_]{2,100}', database):
+        fail('Invalid database name: xqueue_database')
+    if database in (config['database'], config['test_database']):
+        fail('xqueue_database must differ from database and test_database')
+    if 'discovery_database' in config and database == config['discovery_database']:
+        fail('xqueue_database must differ from discovery_database')
+    for name in xqueue_names(config).values():
+        if not re.fullmatch(r'[a-z][a-z0-9_-]{2,100}', name):
+            fail('XQueue resource name must use safe characters: ' + name)
+
+
+def xqueue_names(config):
+    """Derived container/volume names; both carry run_id so they stay inside this run's namespace."""
+    return {'container': config['run_id'] + XQUEUE_CONTAINER_SUFFIX,
+            'volume': config['run_id'] + XQUEUE_VOLUME_SUFFIX,
+            'database': config['xqueue_database']}
+
+
+def xqueue_url(config):
+    return 'http://localhost:%d' % config['xqueue_port']
+
+
+def xqueue_test_database(config):
+    """The granted MySQL database XQueue's Django test runner uses."""
+    return config['xqueue_database'] + XQUEUE_TEST_DATABASE_SUFFIX
+
+
+def xqueue_secret_key(config):
+    """Django SECRET_KEY for this run's XQueue sidecar, derived from the run startup secret.
+
+    Same pattern as discovery_oidc_credentials: per-run, never committed, stable for the life of the
+    run. LMS and the certificates agent do not use this value; they authenticate with USERS /
+    QUEUE_PASS.
+    """
+    secret = secret_values(config).get('BRINGUP_STARTUP_SECRET_KEY', '')
+    if not secret:
+        fail('The run has no BRINGUP_STARTUP_SECRET_KEY to derive XQUEUE_SECRET_KEY from')
+    salt = 'py313.replay.xqueue-secret-key:'
+    return hashlib.sha256((salt + secret).encode('utf-8')).hexdigest()
+
+
+def xqueue_django_users(config):
+    """The account the queue is protected with, shared by all three participants.
+
+    XQueue authenticates callers against its own `auth_user` rows, so one account has to be agreed by
+    three processes in three containers: the LMS (posts submissions), the agent (pulls them) and
+    XQueue itself (verifies them). The run already provisions `BRINGUP_STARTUP_XQUEUE_PASSWORD` for
+    exactly this, so reusing it means the three cannot drift and no credential is derived twice.
+    """
+    password = secret_values(config).get('BRINGUP_STARTUP_XQUEUE_PASSWORD', '')
+    if not password:
+        fail('The run has no BRINGUP_STARTUP_XQUEUE_PASSWORD to protect the queue with')
+    return {'lms': password}
+
+
+def xqueue_environment(config):
+    """Environment for the XQueue container. Reuses this run's MySQL and its credentials."""
+    secrets = secret_values(config)
+    names = xqueue_names(config)
+    users = xqueue_django_users(config)
+    return {
+        'DJANGO_SETTINGS_MODULE': XQUEUE_SETTINGS,
+        'DB_HOST': config['services']['mysql']['container'],
+        'DB_PORT': '3306',
+        'DB_NAME': names['database'],
+        'DB_USER': 'edxapp',
+        'DB_PASSWORD': secrets.get('BRINGUP_MYSQL_PASSWORD', ''),
+        # XQueue's own login, used by the LMS when it posts a submission. One entry, matching the
+        # production role default; `manage.py update_users` reads this JSON blob.
+        'USERS': '{"lms":"%s"}' % users['lms'],
+        'XQUEUES': json.dumps(XQUEUE_QUEUES),
+        'XQUEUE_SECRET_KEY': xqueue_secret_key(config),
+        # `test_settings` would otherwise rotate its log into the bind-mounted checkout.
+        'XQUEUE_LOG_DIR': XQUEUE_LOG_DIR,
+    }
+
+
+def certs_enabled(config):
+    return 'certs_repo' in config
+
+
+def validate_certs(config):
+    """Validate and default the optional certificates-agent sidecar."""
+    repo = Path(config['certs_repo'])
+    if not repo.is_absolute() or '..' in repo.parts:
+        fail('Expected absolute normalized path: certs_repo')
+    if 'certs_commit' in config and not re.fullmatch(r'[0-9a-f]{40}', str(config['certs_commit'])):
+        fail('Invalid certs_commit: expected a full 40-character commit id')
+    if 'certs_image' not in config:
+        fail('certs_repo requires certs_image')
+    image = config['certs_image']
+    if not isinstance(image, str) or not image or any(x.isspace() for x in image):
+        fail('Invalid image: certs_image')
+    if not (image_reference_parts(image) or image.startswith('sha256:') or IMAGE_TAG_RE.fullmatch(image)):
+        fail('certs_image must be repository@sha256 digest, a local sha256 image ID, or a repository:tag')
+    port = config.setdefault('certs_port', CERTS_DEFAULT_PORT)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        fail('Invalid port: certs_port')
+    reserved = [config['lms_port'], config['cms_port']]
+    for key in ('discovery_port', 'xqueue_port'):
+        if key in config:
+            reserved.append(config[key])
+    if port in reserved:
+        fail('certs_port must differ from lms_port, cms_port, discovery_port and xqueue_port')
+    # The agent pulls from XQueue, so it cannot be enabled without it.
+    if not xqueue_enabled(config):
+        fail('certs_repo requires xqueue_repo: the agent has no queue to pull from otherwise')
+    if 'certs_key_id' in config and not re.fullmatch(r'[0-9A-Fa-f]{8,40}', config['certs_key_id']):
+        fail('Invalid certs_key_id: expected a GnuPG key id or fingerprint')
+    for name in certs_names(config).values():
+        if not re.fullmatch(r'[a-z][a-z0-9_-]{2,100}', name):
+            fail('Certificates resource name must use safe characters: ' + name)
+
+
+def certs_names(config):
+    """Derived container/volume names; both carry run_id so they stay inside this run's namespace."""
+    return {'container': config['run_id'] + CERTS_CONTAINER_SUFFIX,
+            'volume': config['run_id'] + CERTS_VOLUME_SUFFIX}
+
+
+def certs_url(config):
+    """Host-side address of the published certificate directory."""
+    return 'http://localhost:%d' % config['certs_port']
+
+
+def certs_environment(config):
+    """The agent's env.json: queue location, bucket and the URLs it writes into certificates.
+
+    S3 is the agent's only destination; a run points it at the shared LocalStack through
+    `certs_auth`. The URLs are the host-side, path-style address of the bucket, because that is what
+    a learner's browser can reach: `localstack:4566` only resolves inside the devstack network. The
+    agent uses a configured URL as is when an endpoint is set, instead of deriving an AWS one.
+    """
+    base = LOCALSTACK_HOST_ENDPOINT + '/' + CERTS_BUCKET
+    return {
+        'QUEUE_NAME': CERTS_QUEUE_NAME,
+        'QUEUE_URL': 'http://' + XQUEUE_ALIAS + ':' + str(XQUEUE_RUNSERVER_PORT),
+        'QUEUE_POLL_FREQUENCY': 2,
+        'CERT_BUCKET': CERTS_BUCKET,
+        'CERT_DOWNLOAD_URL': base,
+        'CERT_VERIFY_URL': base,
+        'CERT_URL': base,
+        'CERT_GPG_DIR': CERTS_GPG_DIR,
+        'CERT_KEY_ID': config.get('certs_key_id', ''),
+        'LOG_DIR': CERTS_LOG_DIR,
+        'LOGGING_ENV': 'devstack',
+        'LOGGING_DEV_ENV': True,
+        'LOCAL_LOGLEVEL': 'DEBUG',
+    }
+
+
+def certs_auth(config):
+    """The agent's auth.json: the queue account it logs in with, and where its S3 is.
+
+    The same `lms` account the platform posts with, derived once per run, so the two halves cannot
+    drift and no credential has to be written into a committed config file. `CERT_AWS_ENDPOINT` and
+    the credential pair are read from this file, not env.json, and setting the endpoint here is the
+    only thing that sends uploads to LocalStack: a deployment that never sets it uses real AWS.
+    """
+    return {
+        'QUEUE_USER': 'lms',
+        'QUEUE_PASS': xqueue_django_users(config)['lms'],
+        'CERT_AWS_ENDPOINT': LOCALSTACK_ENDPOINT,
+        'CERT_AWS_REGION': LOCALSTACK_REGION,
+        'CERT_AWS_ID': LOCALSTACK_CREDENTIAL,
+        'CERT_AWS_KEY': LOCALSTACK_CREDENTIAL,
+        # auth.json, not env.json: `settings.py` reads CERT_TEMPLATE_DIR inside the auth.json block,
+        # so putting it in env.json silently leaves the compiled-in platform path in force.
+        'CERT_TEMPLATE_DIR': CERTS_TEMPLATE_DIR,
+    }
 
 
 def discovery_names(config):
@@ -737,6 +1030,18 @@ def environment(config):
                BRINGUP_LMS_DOMAIN='localhost:' + str(config['lms_port']), BRINGUP_CMS_DOMAIN='localhost:' + str(config['cms_port']),
                BRINGUP_LMS_ROOT_URL='http://localhost:' + str(config['lms_port']),
                BRINGUP_CMS_ROOT_URL='http://localhost:' + str(config['cms_port']))
+    if 'xqueue_repo' in config:
+        # One address for XQueue, used by both the platform (it posts submissions) and the agent (it
+        # pulls them). The network alias is the same one an upstream devstack uses.
+        env['BRINGUP_XQUEUE_URL'] = 'http://' + XQUEUE_ALIAS + ':' + str(XQUEUE_RUNSERVER_PORT)
+        env['BRINGUP_XQUEUE_USER'] = 'lms'
+    if 'certs_repo' in config:
+        # The agent posts the result back to the URL the LMS builds from SITE_NAME, and it lives in
+        # another container: loopback would point at itself. The runtime container's own name resolves
+        # on this network, so the callback works; a browser needs one /etc/hosts line to use the same
+        # name, which is why the host-visible URLs stay on localhost everywhere else.
+        # The scheme is always https (DEBUG is off), so the port has to be the terminator's.
+        env['BRINGUP_LMS_SITE_NAME'] = config['runtime_container'] + ':' + str(LMS_TLS_PORT)
     if 'discovery_repo' in config:
         # The LMS-side seed registers the DOT Application that discovery authenticates with; both sides
         # must agree on the derived client credentials.

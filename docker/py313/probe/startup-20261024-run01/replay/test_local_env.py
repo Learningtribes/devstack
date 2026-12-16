@@ -102,6 +102,33 @@ class NewRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'theme checkout'):
             new_run.create_run(self.args(theme_repo=str(theme)))
 
+    def test_sidecar_commits_are_recorded_from_clean_checkouts(self):
+        xqueue = self.root / 'xqueue'
+        certs = self.root / 'certs'
+        xqueue_head = git_repo(xqueue)
+        certs_head = git_repo(certs)
+        target, config = new_run.create_run(self.args(
+            xqueue_repo=str(xqueue), xqueue_image='ltdps/xqueue:py313-local',
+            certs_repo=str(certs), certs_image='ltdps/certs:py313-local'))
+        self.assertEqual(config['xqueue_commit'], xqueue_head)
+        self.assertEqual(config['certs_commit'], certs_head)
+        self.assertEqual(load_config(target)['certs_commit'], certs_head)
+
+    def test_a_dirty_sidecar_checkout_is_refused_like_the_platform_one(self):
+        xqueue = self.root / 'xqueue'
+        git_repo(xqueue)
+        (xqueue / 'tracked.txt').write_text('one\n')
+        git(xqueue, 'add', 'tracked.txt')
+        git(xqueue, 'commit', '-q', '-m', 'track')
+        (xqueue / 'tracked.txt').write_text('two\n')
+        with self.assertRaisesRegex(ValueError, 'XQueue repository is not a Git checkout'):
+            new_run.create_run(self.args(xqueue_repo=str(xqueue), xqueue_image='ltdps/xqueue:py313-local'))
+
+    def test_default_run_has_no_sidecar_commit_keys(self):
+        _, config = new_run.create_run(self.args())
+        self.assertNotIn('xqueue_commit', config)
+        self.assertNotIn('certs_commit', config)
+
     def test_default_run_has_no_theme_repo_key(self):
         _, config = new_run.create_run(self.args())
         self.assertNotIn('theme_repo', config)
