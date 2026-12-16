@@ -44,21 +44,39 @@ def run_tooling(config_path):
     return core, startup
 
 
-def containers(core, config, has_discovery):
-    """Infrastructure first, then runtime, then the optional discovery sidecar."""
+def sidecars(config):
+    """Optional sidecar modules enabled by this run, in start order.
+
+    A sidecar owns one container and exposes `paths()` and `start_http()`, so lifecycle does not
+    need to know which ones exist. Modules come from the run's own frozen export, which is why a
+    newer checkout can add a sidecar without changing this file.
+    """
+    enabled = []
+    for key, module_name in (('discovery_repo', 'discovery'), ('xqueue_repo', 'xqueue'),
+                             ('certs_repo', 'certs')):
+        if key not in config:
+            continue
+        try:
+            enabled.append(__import__(module_name))
+        except ImportError:
+            print('skipped (this export has no %s sidecar):' % module_name, module_name)
+    return enabled
+
+
+def containers(core, config, extras):
+    """Infrastructure first, then runtime, then the optional sidecars."""
     names = [config['services'][name]['container'] for name in core.SERVICES]
     names.append(config['runtime_container'])
-    if has_discovery:
-        import discovery
-        names.append(discovery.paths(config)['container'])
+    for module in extras:
+        names.append(module.paths(config)['container'])
     return names
 
 
-def classify(core, config, has_discovery):
+def classify(core, config, extras):
     """Split the configured containers into owned / foreign / absent by the run label."""
     wanted = core.config_hash(config)
     owned, foreign, absent = [], [], []
-    for name in containers(core, config, has_discovery):
+    for name in containers(core, config, extras):
         result = docker('inspect', '--format', '{{json .Config.Labels}}', name)
         if result.returncode:
             absent.append(name)
@@ -68,9 +86,9 @@ def classify(core, config, has_discovery):
     return owned, foreign, absent
 
 
-def stop(core, config, has_discovery):
+def stop(core, config, extras):
     core.ownership(config)
-    owned, foreign, absent = classify(core, config, has_discovery)
+    owned, foreign, absent = classify(core, config, extras)
     # Runtime first so nothing keeps writing to the services while they shut down.
     for name in reversed(owned):
         docker('stop', name)
@@ -117,9 +135,9 @@ def ensure_runtime_log_dirs(config):
         raise SystemExit('Failed to create /edx/var/log/{lms,cms}: ' + (result.stderr or result.stdout))
 
 
-def start(core, config, startup, timeout, has_discovery):
+def start(core, config, startup, timeout, extras):
     core.ownership(config)
-    owned, foreign, absent = classify(core, config, has_discovery)
+    owned, foreign, absent = classify(core, config, extras)
     if foreign:
         raise SystemExit('Refusing to start: container(s) not owned by this run: ' + ', '.join(foreign))
     for name in owned:
@@ -140,10 +158,10 @@ def start(core, config, startup, timeout, has_discovery):
                 sys.stderr.write(result.stdout + result.stderr)
                 raise SystemExit('%s %s failed to dispatch' % (script, system))
             print('dispatched', script[:-3], system)
-    if has_discovery:
-        import discovery
-        discovery.start_http(config)
-        print('dispatched discovery')
+    for module in extras:
+        if module.paths(config)['container'] in owned:
+            module.start_http(config)
+            print('dispatched', module.__name__)
     codes = hearts(core, config, timeout)
     if not all(code == 200 for code in codes.values()):
         raise SystemExit('Heartbeat failed after start: %s' % codes)
@@ -191,17 +209,12 @@ def main():
     parser.add_argument('action', choices=['stop', 'start', 'shell'])
     args = parser.parse_args()
     core, startup = run_tooling(args.config)
-    has_discovery = False
-    try:
-        import discovery  # noqa: F401
-        has_discovery = 'discovery_repo' in json.loads(Path(args.config).read_text())
-    except ImportError:
-        pass
     config = core.load_config(args.config)
+    extras = sidecars(config)
     if args.action == 'stop':
-        stop(core, config, has_discovery)
+        stop(core, config, extras)
     elif args.action == 'start':
-        start(core, config, startup, args.timeout, has_discovery)
+        start(core, config, startup, args.timeout, extras)
     else:
         if not args.system:
             raise SystemExit('shell requires --system lms|cms')

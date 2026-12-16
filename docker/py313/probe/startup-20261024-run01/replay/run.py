@@ -12,8 +12,11 @@ from export_identity import verify_export_identity
 
 from core import (APP_PYTHON, APP_ROOT, APP_SOURCE, APP_STATE, LIVE_PLATFORM_MOUNT, LIVE_THEME_MOUNT, SECRET_KEYS, SERVICES, STARTUP_REL, capture, config_hash, discovery_enabled, discovery_test_database, environment,
                   docker_exec, fresh_preflight, load_config, ownership, read_json,
-                  save_new, shell, source_repository_roots, validate_path_isolation)
+                  save_new, shell, source_repository_roots, validate_path_isolation, certs_enabled,
+                  xqueue_enabled)
+import certs
 import discovery
+import xqueue
 
 # uv parses each of these (an invalid value is rejected), and the installer runs inside the
 # container, so they must be supplied through `docker exec -e` rather than the host environment.
@@ -133,6 +136,12 @@ def create(config):
     if discovery_enabled(config):
         # Optional sidecar: one container on the same network, reusing this run's MySQL and memcached.
         discovery.create(config)
+    if xqueue_enabled(config):
+        # Optional sidecar: one container on the same network, reusing this run's MySQL.
+        xqueue.create(config)
+    if certs_enabled(config):
+        # Optional sidecar: the process that renders what the LMS queued.
+        certs.create(config)
 
 
 def install(config):
@@ -163,6 +172,13 @@ def install(config):
     if discovery_enabled(config):
         # Independent venv and lock: discovery never shares the Platform's dependency set.
         discovery.install(config)
+    if xqueue_enabled(config):
+        # Same reasoning: XQueue's own venv, built from its own py313 lock.
+        xqueue.install(config)
+    if certs_enabled(config):
+        # The agent's requirements are already Python 3 pins, so there is no separate lock to sync.
+        certs.install(config)
+        certs.key(config)
 
 
 def main():
