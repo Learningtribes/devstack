@@ -4,10 +4,10 @@
 # wildcards and must be escaped to keep the grant from matching other databases.
 #
 # The official entrypoint sources a non-executable *.sh but executes an executable one, and only the
-# sourced form inherits its `docker_process_sql` helper. On Docker Desktop every bind-mounted file
-# reports as executable, so this file is always executed there and the helper is unavailable. Run the
-# grant through the helper when it exists and fall back to the client directly otherwise, so the same
-# file works on Linux (sourced) and on Docker Desktop (executed).
+# sourced form inherits its `docker_process_sql` helper. On Docker Desktop (and some Podman Desktop
+# virtiofs mounts) every bind-mounted file reports as executable, so this file is executed and the
+# helper is unavailable. Run the grant through the helper when it exists and fall back to the client
+# directly otherwise, so the same file works when sourced (typical Linux) or executed (Desktop).
 if [ -z "${BRINGUP_TEST_DATABASE:-}" ]; then
     echo "mysql-grant-test-database: BRINGUP_TEST_DATABASE is required" >&2
     exit 1

@@ -6,10 +6,40 @@ below retains the historical R2 configuration and must be replaced for any new r
 
 ## Quickstart: local LMS and Studio
 
-Prerequisites: Docker with Compose v2 (about 16 GiB and 10 CPUs for the VM), `uv`, `git`, `openssl`,
-registry access (the locked runtime image is pulled by digest on first use, with retries), the Platform
-checkout at `../platform` (branch `py3-master`, clean tracked tree) and this Devstack checkout with a clean
-tracked tree. Python 3.13 is the only supported runtime.
+Prerequisites: a Docker-compatible engine with Compose v2 (about 16 GiB and 10 CPUs for the VM), `uv`,
+`git`, `openssl`, registry access (the locked runtime image is pulled by digest on first use, with
+retries), the Platform checkout at `../platform` (branch `py3-master`, clean tracked tree) and this
+Devstack checkout with a clean tracked tree. Python 3.13 is the only supported runtime.
+
+Supported engines:
+
+- **Docker Desktop** (default today): Docker Engine + Compose v2 plugin.
+- **Podman Desktop** (optional): enable **Docker compatibility** so the `docker` CLI and
+  `docker compose` talk to Podman (compatible socket / `podman-mac-helper`). Use a **rootful**
+  machine sized like Desktop (~16 GiB / 10 CPU). The replay still invokes `docker` / `docker compose`;
+  plain `podman` / `podman-compose` is not a substitute. Volumes and networks are **not** portable
+  across engines — switch with `make py313-destroy PURGE_DIR=1` then recreate (`py313-dev-up` /
+  `py313-up`). Preflight records `container_engine.kind` (`docker-desktop`, `podman`, or `docker`).
+
+Podman Desktop migration checklist (macOS):
+
+1. Install Podman Desktop, complete onboarding (Podman CLI + machine), start a **rootful** machine.
+2. Settings → **Docker Compatibility**: socket reachable; Compose set up; third-party Docker tools on.
+3. After uninstalling Docker Desktop, replace broken `docker` shims. Prefer a real PATH entry
+   (scripts cannot see shell aliases), e.g. `ln -sf "$(command -v podman)" "$HOME/.docker/bin/docker"`
+   or `sudo ln -sf "$(command -v podman)" /usr/local/bin/docker`, and put `/opt/podman/bin` on `PATH`.
+4. If `docker compose up` fails with `docker-credential-desktop: executable file not found`, edit
+   `~/.docker/config.json` and remove `"credsStore": "desktop"` (and any `currentContext` that still
+   names `desktop-linux`). Public image pulls do not need that helper.
+5. Verify: `podman machine list` (running), `docker version` (Server present), `docker compose version`.
+6. Destroy the old run and recreate: `make py313-destroy PURGE_DIR=1` then `make py313-dev-up` (or
+   `py313-up`) with your usual `PLATFORM_REPO` / `THEME_REPO` / `BRINGUP_RUNS_ROOT`.
+
+If Hub pulls time out while other HTTPS works, corporate DNS may map `registry-1.docker.io` to
+unreachable addresses. Prefer fixing DNS/VPN for that name; a last-resort workaround is pinning
+public A records for `registry-1.docker.io` / `auth.docker.io` in the **Podman machine** `/etc/hosts`
+while keeping the machine resolver that serves `gateway.containers.internal` (do not replace that
+resolver with public DNS alone — port publishing breaks). Prefer IPv4 if poisoned AAAA answers win.
 
 ### Development environment (fixed, no arguments)
 

@@ -27,10 +27,10 @@ run scripts are evidence/examples, not entry points for a new replay.
 | Images | `images`: six services must exactly match `infrastructure-images.lock.json`; `runtime` is either a local `sha256:<64 hex>` image ID or exactly `ltdps/edxapp@sha256:<index digest>` from `runtime-image.lock.json` |
 
 All resource and namespace names must contain `run_id`. `network_subnet` is a
-dedicated RFC1918 IPv4 `/24`; preflight rejects overlap with any current Docker
-network and creation binds the exact range instead of relying on Docker Desktop's
-default pool. Select a range that also does not overlap the host's routed LAN/VPN
-networks. SQL database names start
+dedicated RFC1918 IPv4 `/24`; preflight rejects overlap with any current container
+network and creation binds the exact range instead of relying on Docker Desktop /
+Podman default pools. Select a range that also does not overlap the host's routed
+LAN/VPN networks. SQL database names start
 with `py313_rebuild_` because this is the existing local model-sync initializer.
 The course key is a complete opaque `course-v1:` key containing the run id. Ports
 are host loopback mappings to the fixed internal LMS/CMS ports 18000/18010.
