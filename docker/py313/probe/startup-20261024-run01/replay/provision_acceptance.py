@@ -6,7 +6,15 @@ import re
 import secrets
 import stat
 
-ROLES = ('staff', 'learner', 'learner2', 'other_org')
+ROLES = (
+    'staff',
+    'learner',
+    'learner2',
+    'other_org',
+    'platform_super_admin',
+    'platform_admin',
+    'global_instructor',
+)
 
 
 def provision(config):
