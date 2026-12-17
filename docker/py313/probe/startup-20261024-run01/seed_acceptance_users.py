@@ -16,7 +16,7 @@ from database_guard import is_replay_database
 credentials = json.loads(Path('/startup/.acceptance-credentials.json').read_text())
 run_id = os.environ['BRINGUP_REPLAY_ID']
 
-# is_staff: Django staff flag; groups: platform permission groups for the identity.
+# is_staff: Django staff flag; groups: the exact permission-group set for the identity.
 # staff/other_org stay Django non-staff content editors (Studio Admin only): replay probes
 # assert `not staff.is_staff`; platform-admin-level identities are separate roles.
 ROLE_SPECS = {
@@ -52,19 +52,21 @@ for role, spec in ROLE_SPECS.items():
     if created:
         user.set_password(values['password'])
     else:
-        if user.is_staff != should_be_django_staff:
-            user.is_staff = should_be_django_staff
+        # Prove the existing identity is this run's own before touching any flag or group:
+        # a foreign or drifted user must fail here with nothing mutated or persisted.
+        assert user.email == values['email'], \
+            'Existing acceptance identity has a different email; refusing overwrite'
+        assert user.check_password(values['password']), 'Existing acceptance credentials differ; refusing overwrite'
+        user.is_staff = should_be_django_staff
+    # Converge the identity to the run spec. Run-scoped identities hold no state of their
+    # own: force the flags and the exact managed-group membership so a drifted row returns
+    # to ROLE_SPECS instead of keeping stale privileges or stale groups.
     user.is_active = True
     user.is_superuser = False
     user.save()
-    assert user.email == values['email'] and user.is_active
-    assert user.is_staff is should_be_django_staff and not user.is_superuser, 'Acceptance role differs; refusing escalation'
-    for group_name in spec['groups']:
-        group, _ = Group.objects.get_or_create(name=group_name)
-        user.groups.add(group)
-    if role in ('learner', 'learner2', 'global_instructor'):
-        assert not user.groups.filter(name=STUDIO_ADMIN_ACCESS_GROUP).exists(), \
-            'Learner acceptance identity has Studio login access'
-    assert user.check_password(values['password']), 'Existing acceptance credentials differ; refusing overwrite'
+    managed_groups = [Group.objects.get_or_create(name=group_name)[0] for group_name in spec['groups']]
+    user.groups.set(managed_groups)
+    assert user.is_staff is should_be_django_staff and not user.is_superuser
+    assert set(user.groups.values_list('name', flat=True)) == set(spec['groups'])
     UserProfile.objects.get_or_create(user=user, defaults={'name': 'Local acceptance ' + role.replace('_', ' ')})
     print('Acceptance role ready:', role, 'created:', created)

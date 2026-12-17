@@ -47,6 +47,19 @@ class SchemaPhaseSeedTests(unittest.TestCase):
     def test_dark_lang_configuration_is_seeded(self):
         self.assertIn(DARK_LANG_SEED, self.calls.values())
 
+    def test_dark_lang_seed_runs_after_acceptance_users(self):
+        """seed_dark_lang_config records a `changed_by` staff user (platform PR #2545);
+        the acceptance users, including the Django-staff platform admins, must exist first.
+        The phase body is a flat statement list, so direct iteration preserves source order."""
+        labels = [
+            node.value.args[2].value
+            for node in _schema_body(ast.parse(SCHEMA.read_text()))
+            if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                and getattr(node.value.func, 'id', None) == 'shell'
+                and len(node.value.args) >= 3 and isinstance(node.value.args[2], ast.Constant))
+        ]
+        self.assertLess(labels.index('acceptance-users'), labels.index('dark-lang-config'))
+
     def test_every_seed_has_its_own_evidence_label(self):
         labels = [label for label, _ in _shell_calls(_schema_body(ast.parse(SCHEMA.read_text())))]
         self.assertEqual(len(labels), len(set(labels)), 'duplicate evidence label: %s' % labels)
