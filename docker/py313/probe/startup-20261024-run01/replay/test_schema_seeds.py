@@ -48,9 +48,11 @@ class SchemaPhaseSeedTests(unittest.TestCase):
         self.assertIn(DARK_LANG_SEED, self.calls.values())
 
     def test_dark_lang_seed_runs_after_acceptance_users(self):
-        """seed_dark_lang_config records a `changed_by` staff user (platform PR #2545);
-        the acceptance users, including the Django-staff platform admins, must exist first.
-        The phase body is a flat statement list, so direct iteration preserves source order."""
+        """The schema phase seeds the dark-lang configuration after the acceptance users.
+        The original coupling (seed_dark_lang_config recording a `changed_by` staff user)
+        was dropped on the platform side; the ordering stays pinned as the phase's
+        documented sequence. The phase body is a flat statement list, so direct
+        iteration preserves source order."""
         labels = [
             node.value.args[2].value
             for node in _schema_body(ast.parse(SCHEMA.read_text()))
