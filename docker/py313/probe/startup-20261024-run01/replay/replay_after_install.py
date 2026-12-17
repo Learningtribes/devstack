@@ -33,6 +33,7 @@ def main():
         shell(config, 'lms', 'initialize-schema', '/startup/initialize_schema.py', settings='startup_schema')
         shell(config, 'lms', 'natural-sites', '/startup/seed_local_host_sites.py')
         shell(config, 'lms', 'acceptance-users', '/startup/seed_acceptance_users.py')
+        shell(config, 'lms', 'dark-lang-config', '/startup/seed_dark_lang_config.py')
         shell(config, 'lms', 'completion-tracking', '/startup/seed_completion_tracking.py')
         # Learning Paths read three LMS rows that no migration creates: the catalog service
         # user the program indexer resolves, and the two feature-configuration models.
