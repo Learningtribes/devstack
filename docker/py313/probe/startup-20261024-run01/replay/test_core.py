@@ -966,9 +966,15 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
         credentials = json.loads(target.read_text())
         self.assertEqual(credentials['run_id'], 'run53')
-        self.assertEqual(set(credentials), {'run_id', 'staff', 'learner', 'learner2', 'other_org'})
-        self.assertEqual({credentials[role]['username'] for role in ('staff', 'learner', 'learner2', 'other_org')},
-                         {f'py313_run53_{role}' for role in ('staff', 'learner', 'learner2', 'other_org')})
+        role_names = (
+            'staff', 'learner', 'learner2', 'other_org',
+            'platform_super_admin', 'platform_admin', 'global_instructor',
+        )
+        self.assertEqual(set(credentials), {'run_id', *role_names})
+        self.assertEqual(
+            {credentials[role]['username'] for role in role_names},
+            {f'py313_run53_{role}' for role in role_names},
+        )
         self.assertNotIn(credentials['staff']['password'], output.getvalue())
         original = target.read_bytes()
         with self.assertRaisesRegex(SystemExit, 'Refusing to overwrite'):
