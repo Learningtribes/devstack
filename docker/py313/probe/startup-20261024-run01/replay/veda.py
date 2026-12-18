@@ -42,6 +42,22 @@ COMPOSE_SERVICE_NAMES = {'mysql': 'mysql', 'rabbitmq': 'rabbitmq', 'web': 'veda-
 # network the LMS is addressed by its container name.
 LMS_URL_PLACEHOLDER = 'http://host.docker.internal:18000'
 
+# static_config.yaml comments audio_mp3 out of s3_proc (production default). Shallow instance merge
+# replaces encode_dict entirely, so this block is appended to instance_config.lms.yaml for devstack.
+ENCODE_DICT_DEVSTACK_PATCH = """
+# Devstack sidecar: enable audio_mp3 for local encode-matrix / Studio parity tests.
+encode_dict:
+    mobile_override:
+        - override
+    s3_proc:
+        - mobile_low
+        - mobile_high
+        - audio_mp3
+        - desktop_mp4
+        - hls
+        - desktop_webm
+"""
+
 PROFILE_SEED = """
 from edxval.models import Profile
 for name in ('audio_mp3', 'desktop_mp4', 'desktop_webm', 'hls', 'mobile_high', 'mobile_low', 'youtube'):
@@ -189,6 +205,7 @@ def write_instance_config(config):
     body = original
     for old, new in replacements.items():
         body = body.replace(old, new)
+    body = body.rstrip() + '\n' + ENCODE_DICT_DEVSTACK_PATCH.lstrip('\n')
     target = places['instance_file']
     if target.exists():
         if target.read_text() != body:

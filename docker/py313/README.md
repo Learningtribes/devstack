@@ -475,9 +475,15 @@ drives it through `docker compose -p <run>-veda`.
 ### Enabling
 
 ```bash
-make py313-dev-up ... VEDA_REPO=/path/to/edx-video-pipeline [VEDA_PORT=18400] \
+SKIP_UNIT_TESTS=1 make py313-dev-up ... VEDA_REPO=/path/to/edx-video-pipeline [VEDA_PORT=18400] \
   [VEDA_WORKER_REPO=/path/to/edx-video-worker]   # default: beside VEDA_REPO
 ```
+
+`py313-dev-up` forwards `VEDA_REPO`, `VEDA_PORT`, and `VEDA_WORKER_REPO` to `py313-up`
+(the inner `make` call previously omitted them). Start the shared LocalStack once per host
+(`docker compose -f docker/py313/localstack/docker-compose.yml up -d`), then attach it to the
+run network before certs/VEDA start — see **LocalStack on the devstack network** above and
+`triboo-doc` `veda-py313-upgrade-2026-11-25.md` §2026-12-18.
 
 `VEDA_REPO` must be a **clean** checkout of the pipeline's `py3-master` (the commit is recorded in
 the run config). Host ports are run-scoped: `veda_port` (veda-web, default 18400) through

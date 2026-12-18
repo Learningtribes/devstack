@@ -378,7 +378,9 @@ py313-dev-up: ## Create the fixed development environment (dev313, LMS 18000, St
 	  $(if $(XQUEUE_REPO),XQUEUE_REPO="$(XQUEUE_REPO)") $(if $(XQUEUE_IMAGE),XQUEUE_IMAGE="$(XQUEUE_IMAGE)") \
 	  $(if $(XQUEUE_PORT),XQUEUE_PORT="$(XQUEUE_PORT)") \
 	  $(if $(CERTS_REPO),CERTS_REPO="$(CERTS_REPO)") $(if $(CERTS_IMAGE),CERTS_IMAGE="$(CERTS_IMAGE)") \
-	  $(if $(CERTS_PORT),CERTS_PORT="$(CERTS_PORT)") $(if $(CERTS_KEY_ID),CERTS_KEY_ID="$(CERTS_KEY_ID)")
+	  $(if $(CERTS_PORT),CERTS_PORT="$(CERTS_PORT)") $(if $(CERTS_KEY_ID),CERTS_KEY_ID="$(CERTS_KEY_ID)") \
+	  $(if $(VEDA_REPO),VEDA_REPO="$(VEDA_REPO)") $(if $(VEDA_PORT),VEDA_PORT="$(VEDA_PORT)") \
+	  $(if $(VEDA_WORKER_REPO),VEDA_WORKER_REPO="$(VEDA_WORKER_REPO)")
 
 py313-restart: ## Restart LMS and Studio of the development environment so they pick up code changes
 	$(py313_require_config)
