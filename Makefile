@@ -37,7 +37,7 @@ define py313_shell
 endef
 define py313_require_new_run
 	@test -n "$(RUN_ID)" -a -n "$(LMS_PORT)" -a -n "$(CMS_PORT)" -a -n "$(PLATFORM_REPO)" -a -n "$(THEME_REPO)" || { \
-	  echo "RUN_ID, LMS_PORT, CMS_PORT, PLATFORM_REPO and THEME_REPO (a triboo-theme checkout) are required (optional: PLATFORM_COMMIT DEVSTACK_REPO DEVSTACK_COMMIT RUN_ROOT SUBNET RUNTIME_IMAGE DISCOVERY_REPO DISCOVERY_IMAGE DISCOVERY_PORT XQUEUE_REPO XQUEUE_IMAGE XQUEUE_PORT CERTS_REPO CERTS_IMAGE CERTS_PORT CERTS_KEY_ID)" >&2; exit 1; }
+	  echo "RUN_ID, LMS_PORT, CMS_PORT, PLATFORM_REPO and THEME_REPO (a triboo-theme checkout) are required (optional: PLATFORM_COMMIT DEVSTACK_REPO DEVSTACK_COMMIT RUN_ROOT SUBNET RUNTIME_IMAGE DISCOVERY_REPO DISCOVERY_IMAGE DISCOVERY_PORT XQUEUE_REPO XQUEUE_IMAGE XQUEUE_PORT CERTS_REPO CERTS_IMAGE CERTS_PORT CERTS_KEY_ID VEDA_REPO VEDA_PORT VEDA_WORKER_REPO)" >&2; exit 1; }
 endef
 BRINGUP_NEW_RUN_ARGS = --run-id "$(RUN_ID)" --lms-port "$(LMS_PORT)" --cms-port "$(CMS_PORT)" \
   --platform-repo "$(PLATFORM_REPO)" $(if $(PLATFORM_COMMIT),--platform-commit "$(PLATFORM_COMMIT)") \
@@ -54,7 +54,10 @@ BRINGUP_NEW_RUN_ARGS = --run-id "$(RUN_ID)" --lms-port "$(LMS_PORT)" --cms-port 
   $(if $(CERTS_REPO),--certs-repo "$(CERTS_REPO)") \
   $(if $(CERTS_IMAGE),--certs-image "$(CERTS_IMAGE)") \
   $(if $(CERTS_PORT),--certs-port "$(CERTS_PORT)") \
-  $(if $(CERTS_KEY_ID),--certs-key-id "$(CERTS_KEY_ID)")
+  $(if $(CERTS_KEY_ID),--certs-key-id "$(CERTS_KEY_ID)") \
+  $(if $(VEDA_REPO),--veda-repo "$(VEDA_REPO)") \
+  $(if $(VEDA_PORT),--veda-port "$(VEDA_PORT)") \
+  $(if $(VEDA_WORKER_REPO),--veda-worker-repo "$(VEDA_WORKER_REPO)")
 
 include *.mk
 
@@ -290,6 +293,30 @@ py313-test-certs: ## Run the certificates-agent pytest suite (SELECTORS="<paths>
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/certs.py --config "$(BRINGUP_CONFIG)" test $(SELECTORS)
 
+py313-up-veda: ## Bring up (or rebuild with BUILD=1) the run's VEDA video-pipeline stack
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" up $(if $(BUILD),--build)
+
+py313-stop-veda: ## Stop the run's VEDA stack (data volumes stay)
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" stop
+
+py313-status-veda: ## Show the run's VEDA stack containers and the veda-web heartbeat
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" status
+
+py313-destroy-veda: ## Tear down the run's VEDA stack and drop its volumes
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" destroy
+
+py313-shell-veda: ## Open a shell in the run's veda-web container
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" shell
+
+py313-logs-veda: ## Follow the run's VEDA stack logs
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" logs
+
 py313-new-run: ## Create a new Python 3.13 run directory and config; prints the config path (RUN_ID LMS_PORT CMS_PORT PLATFORM_REPO)
 	$(py313_require_new_run)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)
@@ -351,7 +378,9 @@ py313-dev-up: ## Create the fixed development environment (dev313, LMS 18000, St
 	  $(if $(XQUEUE_REPO),XQUEUE_REPO="$(XQUEUE_REPO)") $(if $(XQUEUE_IMAGE),XQUEUE_IMAGE="$(XQUEUE_IMAGE)") \
 	  $(if $(XQUEUE_PORT),XQUEUE_PORT="$(XQUEUE_PORT)") \
 	  $(if $(CERTS_REPO),CERTS_REPO="$(CERTS_REPO)") $(if $(CERTS_IMAGE),CERTS_IMAGE="$(CERTS_IMAGE)") \
-	  $(if $(CERTS_PORT),CERTS_PORT="$(CERTS_PORT)") $(if $(CERTS_KEY_ID),CERTS_KEY_ID="$(CERTS_KEY_ID)")
+	  $(if $(CERTS_PORT),CERTS_PORT="$(CERTS_PORT)") $(if $(CERTS_KEY_ID),CERTS_KEY_ID="$(CERTS_KEY_ID)") \
+	  $(if $(VEDA_REPO),VEDA_REPO="$(VEDA_REPO)") $(if $(VEDA_PORT),VEDA_PORT="$(VEDA_PORT)") \
+	  $(if $(VEDA_WORKER_REPO),VEDA_WORKER_REPO="$(VEDA_WORKER_REPO)")
 
 py313-restart: ## Restart LMS and Studio of the development environment so they pick up code changes
 	$(py313_require_config)
