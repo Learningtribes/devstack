@@ -119,6 +119,7 @@ def build_config(args, root, platform_commit, devstack_commit, subnet):
         **discovery_keys(args),
         **xqueue_keys(args),
         **certs_keys(args),
+        **veda_keys(args),
     }
 
 
@@ -162,6 +163,25 @@ def certs_keys(args):
         keys['certs_port'] = args.certs_port
     if getattr(args, 'certs_key_id', None):
         keys['certs_key_id'] = args.certs_key_id
+    return keys
+
+
+def veda_keys(args):
+    """Optional VEDA video-pipeline sidecar keys; omitted when --veda-repo is absent.
+
+    The commit is recorded so a run's evidence says which pipeline it exercised; like the
+    platform's, it must come from a clean checkout. No image key: the sidecar builds the
+    pipeline's own compose images (Dockerfile.pipeline / the worker's Dockerfile.py313).
+    """
+    repo = getattr(args, 'veda_repo', None)
+    if not repo:
+        return {}
+    repo = str(Path(repo).resolve())
+    keys = {'veda_repo': repo, 'veda_commit': clean_head(repo, None, 'VEDA video pipeline')}
+    if getattr(args, 'veda_port', None):
+        keys['veda_port'] = args.veda_port
+    if getattr(args, 'veda_worker_repo', None):
+        keys['veda_worker_repo'] = str(Path(args.veda_worker_repo).resolve())
     return keys
 
 
@@ -244,6 +264,13 @@ def main(argv=None):
                                                        '(default 18383)')
     parser.add_argument('--certs-key-id', help='GnuPG key id to sign with; default: a throwaway key '
                                                'generated at install time')
+    parser.add_argument('--veda-repo', help='edx-video-pipeline checkout; also enables the VEDA '
+                                            'video-pipeline sidecar (its own compose stack, '
+                                            'run-scoped ports veda_port..veda_port+3)')
+    parser.add_argument('--veda-port', type=int, help='loopback port for veda-web (default 18400; '
+                                                      'mysql/rabbitmq follow at +1..+3)')
+    parser.add_argument('--veda-worker-repo', help='edx-video-worker checkout (default: the '
+                                                   'edx-video-worker directory beside --veda-repo)')
     args = parser.parse_args(argv)
     if getattr(args, 'discovery_repo', None) and not args.discovery_image:
         raise SystemExit('new_run: --discovery-repo requires --discovery-image')

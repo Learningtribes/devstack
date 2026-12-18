@@ -147,6 +147,12 @@ CERTS_TEST_REQUIREMENTS = 'test_requirements.txt'
 # port makes the learner's download link resolve instead of pointing at a dead path.
 CERTS_DOWNLOAD_PORT = 18080
 CERTS_QUEUE_NAME = 'certificates'
+# Optional VEDA video-pipeline sidecar. Unlike the single-container sidecars above, VEDA is a
+# compose stack of its own (mysql, rabbitmq, veda-web, veda-encode, veda-ingest, veda-deliver)
+# that mirrors the production topology, so replay/veda.py drives it through `docker compose`
+# instead of `docker run`. Host ports are run-scoped: veda_port..veda_port+3.
+VEDA_DEFAULT_PORT = 18400
+VEDA_SERVICES = ('mysql', 'rabbitmq', 'web', 'encode', 'ingest', 'deliver')
 # The shared LocalStack S3 endpoint (docker/py313/localstack). It is owned by its own compose project,
 # not by a run: every module on the devstack network reaches it by the `localstack` alias, and the
 # host reaches it on the published loopback port. Development only: nothing here is ever deployed, and
@@ -165,7 +171,8 @@ CERTS_ENV_PATH = CERTS_APP_ROOT + '/env.json'
 CERTS_AUTH_PATH = CERTS_APP_ROOT + '/auth.json'
 OPTIONAL = {'platform_mount', 'theme_repo', 'discovery_repo', 'discovery_image', 'discovery_port', 'discovery_database',
             'xqueue_repo', 'xqueue_image', 'xqueue_port', 'xqueue_database', 'xqueue_commit',
-            'certs_repo', 'certs_image', 'certs_port', 'certs_key_id', 'certs_commit'}
+            'certs_repo', 'certs_image', 'certs_port', 'certs_key_id', 'certs_commit',
+            'veda_repo', 'veda_commit', 'veda_port', 'veda_worker_repo'}
 REQUIRED = {'run_id', 'evidence_dir', 'export_dir', 'platform_repo', 'platform_commit',
             'devstack_repo', 'devstack_commit', 'theme_commit', 'runtime_container', 'runtime_volume',
             'network', 'network_subnet', 'services', 'images', 'lms_port', 'cms_port', 'database', 'test_database', 'mongo_database',
@@ -555,6 +562,8 @@ def load_config(path):
         validate_xqueue(config)
     if certs_enabled(config):
         validate_certs(config)
+    if veda_enabled(config):
+        validate_veda(config)
     return config
 
 
@@ -734,6 +743,42 @@ def certs_names(config):
     """Derived container/volume names; both carry run_id so they stay inside this run's namespace."""
     return {'container': config['run_id'] + CERTS_CONTAINER_SUFFIX,
             'volume': config['run_id'] + CERTS_VOLUME_SUFFIX}
+
+
+def veda_enabled(config):
+    return 'veda_repo' in config
+
+
+def validate_veda(config):
+    """Validate and default the optional VEDA video-pipeline sidecar."""
+    repo = Path(config['veda_repo'])
+    if not repo.is_absolute() or '..' in repo.parts:
+        fail('Expected absolute normalized path: veda_repo')
+    if 'veda_commit' in config and not re.fullmatch(r'[0-9a-f]{40}', str(config['veda_commit'])):
+        fail('Invalid veda_commit: expected a full 40-character commit id')
+    if not (repo / 'docker' / 'py313' / 'docker-compose.yml').is_file():
+        fail('veda_repo has no docker/py313/docker-compose.yml: %s' % repo)
+    if 'veda_worker_repo' in config:
+        worker = Path(config['veda_worker_repo'])
+        if not worker.is_absolute() or '..' in worker.parts or not worker.is_dir():
+            fail('Expected absolute directory path: veda_worker_repo')
+    port = config.setdefault('veda_port', VEDA_DEFAULT_PORT)
+    if type(port) is not int or not 1024 <= port <= 65535 or port + 3 > 65535:
+        fail('Invalid port: veda_port (veda_port..veda_port+3 must be valid host ports)')
+    reserved = [config['lms_port'], config['cms_port']]
+    for key in ('discovery_port', 'xqueue_port', 'certs_port'):
+        if key in config:
+            reserved.append(config[key])
+    if any(port + offset in reserved for offset in range(4)):
+        fail('veda_port..veda_port+3 must differ from lms_port, cms_port and the other sidecar ports')
+    for name in veda_names(config).values():
+        if not re.fullmatch(r'[a-z][a-z0-9_-]{2,100}', name):
+            fail('VEDA resource name must use safe characters: ' + name)
+
+
+def veda_names(config):
+    """Derived container names; each carries run_id so they stay inside this run's namespace."""
+    return {service: '%s-veda-%s' % (config['run_id'], service) for service in VEDA_SERVICES}
 
 
 def certs_url(config):
