@@ -227,6 +227,9 @@ def write_override(config):
             '    labels:',
             '      %s: "%s"' % (LABEL, expected),
         ]
+        if service == 'rabbitmq':
+            # Under rootless Podman the image entrypoint writes .erlang.cookie as root, and uid 999 then fails to read it.
+            lines += ['    user: "999:999"']
         if service in ('web', 'ingest', 'deliver'):
             # The compose env defaults point at the bare service name; on the shared run
             # network that name resolves to the run's own MySQL. Use this stack's container.
