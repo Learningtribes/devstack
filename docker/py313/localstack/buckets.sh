@@ -35,5 +35,17 @@ for bucket in "${buckets[@]}"; do
   fi
 done
 
+# Studio uploads PUT straight to the presigned URL from the browser, so the bucket must answer
+# CORS preflights for the Studio and LMS origins. Re-applied on every start, like the buckets.
+awslocal s3api put-bucket-cors --bucket platform-videos --cors-configuration '{
+  "CORSRules": [{
+    "AllowedOrigins": ["http://localhost:18010", "http://127.0.0.1:18010", "http://localhost:18000", "http://127.0.0.1:18000"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3000
+  }]
+}'
+
 echo "localstack buckets ready:"
 awslocal s3 ls
