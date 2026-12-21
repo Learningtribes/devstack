@@ -317,6 +317,11 @@ py313-logs-veda: ## Follow the run's VEDA stack logs
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/veda.py --config "$(BRINGUP_CONFIG)" logs
 
+py313-contract-veda: ## Run VEDA/VAL/S3/queue contract scripts against this run (SKIP_S3=1 SKIP_QUEUE=1 to narrow)
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/contract_veda.py --config "$(BRINGUP_CONFIG)" \
+	  $(if $(SKIP_S3),--skip-s3) $(if $(SKIP_QUEUE),--skip-queue)
+
 py313-new-run: ## Create a new Python 3.13 run directory and config; prints the config path (RUN_ID LMS_PORT CMS_PORT PLATFORM_REPO)
 	$(py313_require_new_run)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)

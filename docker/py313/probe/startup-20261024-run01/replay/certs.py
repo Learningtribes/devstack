@@ -399,6 +399,11 @@ def services(config):
     print('PASS certs services', config['run_id'], certs_url(config) + '/', 'queue=' + CERTS_QUEUE_NAME)
 
 
+def start_http(config):
+    """Lifecycle hook: dispatch agent + download server (same as `services` phase)."""
+    services(config)
+
+
 def restart(config):
     """Restart the container and re-dispatch both processes after code changes."""
     define(config)
