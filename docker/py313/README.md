@@ -315,6 +315,17 @@ overwrite or delete each other's objects:
 
 The script uses `head-bucket` before `mb`, so restarting the container re-runs it without failing.
 
+`platform-videos` CORS allows browser uploads from the LMS and Studio host ports. The hook reads
+`LMS_PORT` and `CMS_PORT` (defaults `18000` / `18010`). When `py313-up` uses other ports, start or
+restart LocalStack with the same values so CORS matches, for example:
+
+```bash
+LMS_PORT=18240 CMS_PORT=18250 docker compose -f docker/py313/localstack/docker-compose.yml up -d
+```
+
+LocalStack is one shared container per host, so CORS reflects the ports passed at its last start —
+not per run.
+
 ### What each module must set
 
 | Variable | Value | Note |
@@ -469,8 +480,9 @@ under it. Nothing here is ever deployed outside development.
 The VEDA video pipeline (ingest → encode → deliver → VAL) is a **compose stack of its own**, not a
 single container: it carries its own MySQL and RabbitMQ, mirroring the production topology. The
 sidecar therefore does not use the replay `docker run` contract at all — `replay/veda.py` generates
-a run-scoped compose override and instance config from the pipeline repo's `docker/py313` stack and
-drives it through `docker compose -p <run>-veda`.
+a run-scoped compose override, `instance_config.lms.yaml`, and `veda-compose.lms.yml` under the run's
+`private/` directory (the shared `veda_repo` checkout is never written), uses the pipeline repo's
+`docker/py313` base `docker-compose.yml`, and drives the stack through `docker compose -p <run>-veda`.
 
 ### Enabling
 
@@ -498,12 +510,13 @@ compose project or the run's own 18xxx ports.
    `veda_repo` is set, the same phase also records the **VAL OAuth application** and service user
    (`veda.schema` → `seed-veda-val-app` only — no second profile seed).
 2. **services stage** — requires the shared LocalStack to be attached to the run's network
-   (the buckets `veda-*` and `platform-videos` are pre-created by its init hook), generates
-   `instance_config.lms.yaml` (VAL pointed at the run's LMS container; internal hosts rewritten
-   to the run-scoped container names, because the bare compose service names `mysql`/`rabbitmq`
-   resolve to the **run's own** infrastructure on the shared network) and the compose override
-   (container names + the `py313.replay.config` ownership label), then brings the six services up
-   and waits for the veda-web heartbeat.
+   (the buckets `veda-*` and `platform-videos` are pre-created by its init hook), generates under
+   `private/`: `instance_config.lms.yaml` (VAL pointed at the run's LMS container; internal hosts
+   rewritten to the run-scoped container names, because the bare compose service names
+   `mysql`/`rabbitmq` resolve to the **run's own** infrastructure on the shared network),
+   `veda-compose.lms.yml` (pipeline `docker-compose.lms.yml` with an absolute bind mount to that
+   file), and `veda-compose.override.yml` (container names + the `py313.replay.config` ownership
+   label), then brings the six services up and waits for the veda-web heartbeat.
 
 ### Commands
 

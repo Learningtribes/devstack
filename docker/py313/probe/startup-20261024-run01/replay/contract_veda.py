@@ -24,6 +24,15 @@ def docker_exec_stdin(container, script_path):
         return run(['docker', 'exec', '-i', container, 'python', '-'], input_bytes=script.read(), check=False)
 
 
+def emit_subprocess_output(result):
+    stdout = result.stdout.decode(errors='replace') if isinstance(result.stdout, bytes) else (result.stdout or '')
+    stderr = result.stderr.decode(errors='replace') if isinstance(result.stderr, bytes) else (result.stderr or '')
+    if stdout:
+        sys.stdout.write(stdout)
+    if stderr:
+        sys.stderr.write(stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--config', required=True)
@@ -40,7 +49,7 @@ def main():
 
     print('=== encode_matrix_contract ===')
     result = docker_exec_stdin(web, contract_dir / 'encode_matrix_contract.py')
-    sys.stdout.write(result.stdout.decode(errors='replace') if isinstance(result.stdout, bytes) else (result.stdout or ''))
+    emit_subprocess_output(result)
     if result.returncode:
         fail('encode_matrix_contract failed')
 
@@ -49,7 +58,7 @@ def main():
 
     print('=== val_from_veda (container) ===')
     result = docker_exec_stdin(web, contract_dir / 'val_from_veda.py')
-    sys.stdout.write(result.stdout.decode(errors='replace') if isinstance(result.stdout, bytes) else (result.stdout or ''))
+    emit_subprocess_output(result)
     if result.returncode:
         fail('val_from_veda failed')
 
@@ -58,8 +67,7 @@ def main():
         run(['docker', 'stop', ingest])
         try:
             result = docker_exec_stdin(web, contract_dir / 's3_contract.py')
-            out = result.stdout.decode(errors='replace') if isinstance(result.stdout, bytes) else (result.stdout or '')
-            sys.stdout.write(out)
+            emit_subprocess_output(result)
             if result.returncode:
                 fail('s3_contract failed')
         finally:
