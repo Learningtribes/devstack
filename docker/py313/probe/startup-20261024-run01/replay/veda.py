@@ -58,14 +58,6 @@ encode_dict:
         - desktop_webm
 """
 
-PROFILE_SEED = """
-from edxval.models import Profile
-for name in ('audio_mp3', 'desktop_mp4', 'desktop_webm', 'hls', 'mobile_high', 'mobile_low', 'youtube'):
-    Profile.objects.get_or_create(profile_name=name)
-print('edxval profiles:', sorted(Profile.objects.values_list('profile_name', flat=True)))
-"""
-
-
 def enabled(config):
     return 'veda_repo' in config
 
@@ -299,10 +291,14 @@ def stop(config):
 
 
 def seed(config, *, evidence=False):
-    """Platform-side seeds, idempotent: edxval default profiles + the VAL OAuth app and user."""
+    """LMS seeds for the VEDA contract: VAL OAuth application and service user only.
+
+    edxval Profile rows are seeded once in the global schema phase via
+    `/startup/seed_edxval_profiles.py` (platform bring-up; see replay_after_install).
+    """
     define(config)
     ownership(config)
-    payloads = (('seed-veda-profiles', PROFILE_SEED), ('seed-veda-val-app', val_app_seed(config)))
+    payloads = (('seed-veda-val-app', val_app_seed(config)),)
     for label, code in payloads:
         if evidence:
             manage(config, 'lms', label, ['shell', '-c', code])
@@ -317,7 +313,7 @@ def seed(config, *, evidence=False):
 
 
 def schema(config):
-    """Replay stage: one-shot evidence for both seeds."""
+    """Replay stage: evidence for the VAL OAuth seed (profiles are seeded earlier in schema)."""
     seed(config, evidence=True)
 
 

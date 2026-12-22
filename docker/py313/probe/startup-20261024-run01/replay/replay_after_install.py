@@ -53,8 +53,7 @@ def main():
             # XQueue's own schema: its database, migrations and the account the LMS posts with.
             xqueue.schema(config)
         if veda_enabled(config):
-            # The LMS-side half of the VEDA contract: edxval default profiles plus the VAL
-            # OAuth application and service user the pipeline authenticates with.
+            # VAL OAuth application + service user (edxval profiles are seeded above as edxval-profiles).
             veda.schema(config)
     elif args.phase == 'assets':
         capture(config, 'npm-ci', docker_exec(config, 'npm', 'ci', '--legacy-peer-deps', '--ignore-scripts',

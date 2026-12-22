@@ -492,10 +492,11 @@ compose project or the run's own 18xxx ports.
 
 ### What bring-up does
 
-1. **schema stage** — seeds the platform side, idempotently: the seven edxval default profiles
-   and the VAL OAuth application (password grant) plus its service user with all edxval
-   permissions. This works against a plain `py3-master` platform; no platform-side seed PR is
-   required.
+1. **schema stage** — for every run, the LMS schema phase seeds **edxval `Profile` rows** once via
+   `/startup/seed_edxval_profiles.py` (evidence label `edxval-profiles`; requires platform
+   [PR #2542](https://github.com/Learningtribes/platform/pull/2542) on `PLATFORM_REPO`). When
+   `veda_repo` is set, the same phase also records the **VAL OAuth application** and service user
+   (`veda.schema` → `seed-veda-val-app` only — no second profile seed).
 2. **services stage** — requires the shared LocalStack to be attached to the run's network
    (the buckets `veda-*` and `platform-videos` are pre-created by its init hook), generates
    `instance_config.lms.yaml` (VAL pointed at the run's LMS container; internal hosts rewritten
@@ -523,9 +524,9 @@ sidecar contract cannot express a six-service stack with dependency ordering.
 
 - The encode image is `linux/amd64`; on Apple Silicon it runs under emulation and the first
   `--build` is slow.
-- Studio upload end-to-end additionally needs the platform presign change for LocalStack
-  (platform PR "Seed edxval default profiles in the LMS bring-up"); point `PLATFORM_REPO` at that
-  branch for the full flow, or exercise ingest directly against the S3 prefix.
+- Studio upload end-to-end needs platform [PR #2542](https://github.com/Learningtribes/platform/pull/2542)
+  on `PLATFORM_REPO` (edxval profile seed script, LocalStack `AWS_ENDPOINT_URL_S3` / presign host
+  split, Studio `/videos/` JSON). Or exercise ingest directly against the S3 prefix without Studio.
 - The standalone `veda-py313` stack (pipeline `docker/py313` README) and a run-attached stack can
   run at the same time, but **two ingest daemons then poll the same bucket prefix** — stop one
   before uploading test videos.
