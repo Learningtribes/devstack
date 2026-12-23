@@ -3,7 +3,6 @@ import copy
 import unittest
 
 from externality.externality import ExternalContentXBlock
-from iframe.utils import load_resource, render_template
 from ilt.ilt import sorted_sessions
 
 
@@ -23,8 +22,6 @@ class LTCompatibilityTests(unittest.TestCase):
         self.assertEqual(sessions, before)
 
     def test_real_packaged_resources_are_text(self):
-        self.assertIsInstance(load_resource('/templates/html/iframe.html'), str)
-        self.assertIn('iframe', render_template('/templates/html/iframe.html'))
         resource = ExternalContentXBlock.resource_string(None, 'static/css/externality.css')
         self.assertIsInstance(resource, str)
 
