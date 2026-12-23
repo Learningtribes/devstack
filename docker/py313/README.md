@@ -315,6 +315,17 @@ overwrite or delete each other's objects:
 
 The script uses `head-bucket` before `mb`, so restarting the container re-runs it without failing.
 
+`platform-videos` CORS allows browser uploads from the LMS and Studio host ports. The hook reads
+`LMS_PORT` and `CMS_PORT` (defaults `18000` / `18010`). When `py313-up` uses other ports, start or
+restart LocalStack with the same values so CORS matches, for example:
+
+```bash
+LMS_PORT=18240 CMS_PORT=18250 docker compose -f docker/py313/localstack/docker-compose.yml up -d
+```
+
+LocalStack is one shared container per host, so CORS reflects the ports passed at its last start —
+not per run.
+
 ### What each module must set
 
 | Variable | Value | Note |
@@ -463,3 +474,72 @@ Rather than weaken that gate, this service lives outside it, and `check_digest.p
 discipline: the compose file must reference the image by digest, the digest must equal the value
 resolved with `docker buildx imagetools inspect`, and both platform manifests must still be published
 under it. Nothing here is ever deployed outside development.
+
+## Optional: VEDA video-pipeline sidecar
+
+The VEDA video pipeline (ingest → encode → deliver → VAL) is a **compose stack of its own**, not a
+single container: it carries its own MySQL and RabbitMQ, mirroring the production topology. The
+sidecar therefore does not use the replay `docker run` contract at all — `replay/veda.py` generates
+a run-scoped compose override, `instance_config.lms.yaml`, and `veda-compose.lms.yml` under the run's
+`private/` directory (the shared `veda_repo` checkout is never written), uses the pipeline repo's
+`docker/py313` base `docker-compose.yml`, and drives the stack through `docker compose -p <run>-veda`.
+
+### Enabling
+
+```bash
+SKIP_UNIT_TESTS=1 make py313-dev-up ... VEDA_REPO=/path/to/edx-video-pipeline [VEDA_PORT=18400] \
+  [VEDA_WORKER_REPO=/path/to/edx-video-worker]   # default: beside VEDA_REPO
+```
+
+`py313-dev-up` forwards `VEDA_REPO`, `VEDA_PORT`, and `VEDA_WORKER_REPO` to `py313-up`
+(the inner `make` call previously omitted them). Start the shared LocalStack once per host
+(`docker compose -f docker/py313/localstack/docker-compose.yml up -d`), then attach it to the
+run network before certs/VEDA start — see **LocalStack on the devstack network** above and
+`triboo-doc` `veda-py313-upgrade-2026-11-25.md` §2026-12-18.
+
+`VEDA_REPO` must be a **clean** checkout of the pipeline's `py3-master` (the commit is recorded in
+the run config). Host ports are run-scoped: `veda_port` (veda-web, default 18400) through
+`veda_port+3` (RabbitMQ management), so the stack never clashes with the standalone `veda-py313`
+compose project or the run's own 18xxx ports.
+
+### What bring-up does
+
+1. **schema stage** — for every run, the LMS schema phase seeds **edxval `Profile` rows** once via
+   `/startup/seed_edxval_profiles.py` (evidence label `edxval-profiles`; requires platform
+   [PR #2542](https://github.com/Learningtribes/platform/pull/2542) on `PLATFORM_REPO`). When
+   `veda_repo` is set, the same phase also records the **VAL OAuth application** and service user
+   (`veda.schema` → `seed-veda-val-app` only — no second profile seed).
+2. **services stage** — requires the shared LocalStack to be attached to the run's network
+   (the buckets `veda-*` and `platform-videos` are pre-created by its init hook), generates under
+   `private/`: `instance_config.lms.yaml` (VAL pointed at the run's LMS container; internal hosts
+   rewritten to the run-scoped container names, because the bare compose service names
+   `mysql`/`rabbitmq` resolve to the **run's own** infrastructure on the shared network),
+   `veda-compose.lms.yml` (pipeline `docker-compose.lms.yml` with an absolute bind mount to that
+   file), and `veda-compose.override.yml` (container names + the `py313.replay.config` ownership
+   label), then brings the six services up and waits for the veda-web heartbeat.
+
+### Commands
+
+```bash
+make py313-status-veda    # container states + heartbeat (exit 1 when down)
+make py313-up-veda        # (re)generate configs and bring the stack up; BUILD=1 rebuilds images
+make py313-stop-veda      # compose stop; data volumes stay
+make py313-destroy-veda   # compose down -v; containers, volumes and the project network
+make py313-shell-veda     # shell in veda-web (/edx/app/veda-pipeline)
+make py313-logs-veda      # follow all six services
+```
+
+`make py313-destroy` removes the stack through the same label checks as everything else the run
+owns. `py313-start`/`py313-stop` (lifecycle) deliberately do not touch VEDA: their one-container
+sidecar contract cannot express a six-service stack with dependency ordering.
+
+### Notes
+
+- The encode image is `linux/amd64`; on Apple Silicon it runs under emulation and the first
+  `--build` is slow.
+- Studio upload end-to-end needs platform [PR #2542](https://github.com/Learningtribes/platform/pull/2542)
+  on `PLATFORM_REPO` (edxval profile seed script, LocalStack `AWS_ENDPOINT_URL_S3` / presign host
+  split, Studio `/videos/` JSON). Or exercise ingest directly against the S3 prefix without Studio.
+- The standalone `veda-py313` stack (pipeline `docker/py313` README) and a run-attached stack can
+  run at the same time, but **two ingest daemons then poll the same bucket prefix** — stop one
+  before uploading test videos.

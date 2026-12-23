@@ -42,6 +42,9 @@ services:
       # upgrade to 4.x would start failing health checks with an authentication error instead of
       # failing loudly at pull time.
       DEBUG: "0"
+      # platform-videos CORS in buckets.sh (Studio browser PUT to presigned URLs).
+      LMS_PORT: ${LMS_PORT:-18000}
+      CMS_PORT: ${CMS_PORT:-18010}
     ports:
       # 4566 is LocalStack's native port and the one AWS_ENDPOINT_URL_S3 defaults to, so a module
       # that sets only that variable works without also being told a port.

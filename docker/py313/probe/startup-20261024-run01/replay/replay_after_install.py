@@ -3,9 +3,10 @@ import argparse
 from pathlib import Path
 import sys
 from core import (APP_PYTHON, STARTUP_REL, capture, discovery_enabled, docker_exec, load_config, manage, ownership,
-                  certs_enabled, shell, xqueue_enabled)
+                  certs_enabled, shell, veda_enabled, xqueue_enabled)
 import certs
 import discovery
+import veda
 import xqueue
 
 # `npm ci` installs ~1500 packages in one transaction and aborts the whole stage on a single
@@ -38,6 +39,8 @@ def main():
         # Learning Paths read three LMS rows that no migration creates: the catalog service
         # user the program indexer resolves, and the two feature-configuration models.
         shell(config, 'lms', 'learning-path-config', '/startup/seed_learning_path_config.py')
+        # edxval's default profiles are a data migration, and this schema never runs migrations.
+        shell(config, 'lms', 'edxval-profiles', '/startup/seed_edxval_profiles.py')
         shell(config, 'lms', 'site-themes', '/startup/seed_themes.py')
         for system in ('lms', 'cms'):
             manage(config, system, system + '-check', ['check'])
@@ -49,6 +52,9 @@ def main():
         if xqueue_enabled(config):
             # XQueue's own schema: its database, migrations and the account the LMS posts with.
             xqueue.schema(config)
+        if veda_enabled(config):
+            # VAL OAuth application + service user (edxval profiles are seeded above as edxval-profiles).
+            veda.schema(config)
     elif args.phase == 'assets':
         capture(config, 'npm-ci', docker_exec(config, 'npm', 'ci', '--legacy-peer-deps', '--ignore-scripts',
                                              '--no-audit', '--no-fund', extra_env=NPM_FETCH_TOLERANCE))
@@ -68,6 +74,9 @@ def main():
         if certs_enabled(config):
             # Order matters: the agent logs in to XQueue and polls it, so XQueue has to be answering.
             certs.services(config)
+        if veda_enabled(config):
+            # The pipeline stack is self-contained; it only needs the run network and LocalStack.
+            veda.services(config)
     print('PASS', args.phase, config['run_id'], '; business acceptance is separate')
 
 

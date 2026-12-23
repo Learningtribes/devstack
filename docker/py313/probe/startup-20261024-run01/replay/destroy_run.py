@@ -17,6 +17,7 @@ from core import SERVICES, config_hash, load_config
 from http_client import run_root
 import certs
 import discovery
+import veda
 import xqueue
 
 ARTIFACTS = ('bring-up-result.json', 'acceptance-course.json', 'smoke-result.json', 'superuser-result.json')
@@ -48,7 +49,7 @@ def plan(config):
     containers = [config['runtime_container'], *(config['services'][name]['container'] for name in SERVICES)]
     volumes = [config['runtime_volume'], *(record['volume'] for record in config['services'].values()
                                            if 'volume' in record)]
-    for module in (discovery, xqueue, certs):
+    for module in (discovery, xqueue, certs, veda):
         extra_containers, extra_volumes = module.destroy_plan(config)
         containers += extra_containers
         volumes += extra_volumes
@@ -132,6 +133,10 @@ def main():
     args = parser.parse_args()
     config = load_config(args.config)
     report = destroy(config, dry_run=args.dry_run)
+    if veda.enabled(config) and not args.dry_run:
+        # The generic removal above drops the labeled containers and volumes; compose down also
+        # removes the project network and anything the labels missed.
+        veda.destroy(config)
     print(json.dumps(report, indent=2))
     if args.purge_dir and not args.dry_run:
         purge(config, args.config)
