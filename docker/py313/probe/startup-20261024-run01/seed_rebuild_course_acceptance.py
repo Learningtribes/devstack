@@ -22,7 +22,8 @@ from xblock.core import XBlock
 from xmodule.modulestore.django import modulestore
 
 key = CourseKey.from_string(os.environ['BRINGUP_ACCEPTANCE_COURSE_ID'])
-plugins = ['scormxblock', 'pdf', 'iframe', 'externality', 'lbmdonexblock', 'ilt']
+# iframe-id-xblock is not in the py313 runtime (companions manifest removed_blocks).
+plugins = ['scormxblock', 'pdf', 'externality', 'lbmdonexblock', 'ilt']
 for name in plugins:
     XBlock.load_class(name)
 users = get_user_model()
