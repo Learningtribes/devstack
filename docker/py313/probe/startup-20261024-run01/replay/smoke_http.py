@@ -89,8 +89,13 @@ def run_smoke(config):
     smoke.check('CMS xblock handler GET (course root)', cms, 'GET',
                 '/xblock/block-v1:%s+type@course+block@course' % key.split(':', 1)[1],
                 headers={'Accept': 'application/json'}, contains='display_name')
-    smoke.check('CMS /assets/<id>/ (redirect)', cms, 'GET', '/assets/%s/' % key, expected=(200, 302, 303),
+    smoke.check('CMS /assets/<id>/ (redirect)', cms, 'GET', '/assets/%s/' % key, expected=(302, 303),
                 headers={'Accept': 'text/html'})
+    smoke.check(
+        'CMS /assets/<id>/ (json)', cms, 'GET', '/assets/%s/' % key,
+        headers={'Accept': 'application/json'},
+        contains='display_name',
+    )
     smoke.check('CMS /uploads/<id>/', cms, 'GET', '/uploads/%s' % key, expected=(200,), contains='<html',
                 headers={'Accept': 'text/html'})
     smoke.check('CMS /uploads/<id>/ (json)', cms, 'GET', '/uploads/%s' % key, headers={'Accept': 'application/json'})

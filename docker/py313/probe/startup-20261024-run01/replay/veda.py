@@ -183,9 +183,19 @@ def video_uploads_enabled_seed():
     """Empty DB: Studio POST /videos/<course_key> is 404 until both flags are set (DEF-20261223-02)."""
     return """
 from openedx.core.djangoapps.video_pipeline.models import VideoUploadsEnabledByDefault
-row, _ = VideoUploadsEnabledByDefault.objects.update_or_create(
-    pk=1, defaults={'enabled': True, 'enabled_for_all_courses': True})
-print('VideoUploadsEnabledByDefault enabled=', row.enabled, 'all_courses=', row.enabled_for_all_courses)
+current = VideoUploadsEnabledByDefault.current()
+if not (current.enabled and current.enabled_for_all_courses):
+    VideoUploadsEnabledByDefault(
+        enabled=True, enabled_for_all_courses=True,
+    ).save()
+    print('VideoUploadsEnabledByDefault seeded enabled=True all_courses=True')
+else:
+    print(
+        'VideoUploadsEnabledByDefault already enabled=',
+        current.enabled,
+        'all_courses=',
+        current.enabled_for_all_courses,
+    )
 """
 
 

@@ -9,8 +9,9 @@ class VedaSeedScriptTests(unittest.TestCase):
         body = video_uploads_enabled_seed()
         self.assertIn('VideoUploadsEnabledByDefault', body)
         self.assertIn('enabled_for_all_courses', body)
-        self.assertIn('update_or_create', body)
-        self.assertIn("'enabled': True", body)
+        self.assertIn('VideoUploadsEnabledByDefault.current()', body)
+        self.assertIn('enabled=True', body)
+        self.assertNotIn('update_or_create', body)
 
 
 if __name__ == '__main__':
