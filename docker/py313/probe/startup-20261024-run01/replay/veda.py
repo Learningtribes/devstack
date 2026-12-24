@@ -179,6 +179,26 @@ print('val user', user.username, 'edxval perms', perms.count(), 'app', app.clien
            client_id=credentials['val_client_id'], client_secret=credentials['val_secret_key'])
 
 
+def video_uploads_enabled_seed():
+    """Empty DB: Studio POST /videos/<course_key> is 404 until both flags are set (DEF-20261223-02)."""
+    return """
+from openedx.core.djangoapps.video_pipeline.models import VideoUploadsEnabledByDefault
+current = VideoUploadsEnabledByDefault.current()
+if not (current.enabled and current.enabled_for_all_courses):
+    VideoUploadsEnabledByDefault(
+        enabled=True, enabled_for_all_courses=True,
+    ).save()
+    print('VideoUploadsEnabledByDefault seeded enabled=True all_courses=True')
+else:
+    print(
+        'VideoUploadsEnabledByDefault already enabled=',
+        current.enabled,
+        'all_courses=',
+        current.enabled_for_all_courses,
+    )
+"""
+
+
 def write_instance_config(config):
     """Generate instance_config.lms.yaml: the pipeline config pointed at this run's LMS and
     at this run's own VEDA containers.
@@ -331,7 +351,10 @@ def seed(config, *, evidence=False):
     """
     define(config)
     ownership(config)
-    payloads = (('seed-veda-val-app', val_app_seed(config)),)
+    payloads = (
+        ('seed-veda-val-app', val_app_seed(config)),
+        ('seed-video-uploads-enabled', video_uploads_enabled_seed()),
+    )
     for label, code in payloads:
         if evidence:
             manage(config, 'lms', label, ['shell', '-c', code])

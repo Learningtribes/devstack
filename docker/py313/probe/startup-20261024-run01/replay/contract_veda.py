@@ -4,10 +4,37 @@ Host: val_contract.py (LMS only accepts localhost Host).
 Containers: encode_matrix, val_from_veda, s3_contract (ingest paused), queue_routing.
 """
 import argparse
+import base64
+import json
 import subprocess
 import sys
+import time
+import urllib.request
 from core import fail, load_config
 from veda import paths as veda_paths
+
+_RABBIT_AUTH = 'Basic ' + base64.b64encode(b'veda:veda').decode()
+
+
+def _queue_depth(mgmt_port, queue_name):
+    url = 'http://localhost:%d/api/queues/%%2F/%s' % (mgmt_port, queue_name)
+    request = urllib.request.Request(url, headers={'Authorization': _RABBIT_AUTH})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        body = json.load(response)
+    return body['messages'], body['messages_unacknowledged']
+
+
+def wait_encode_worker_drained(mgmt_port, timeout=90):
+    """s3_contract publishes real ingest jobs; queue_routing needs an idle encode_worker (DEF-20261223-04)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pending, unacked = _queue_depth(mgmt_port, 'encode_worker')
+        if (pending, unacked) == (0, 0):
+            print('encode_worker drained (0, 0)')
+            return
+        time.sleep(2)
+    pending, unacked = _queue_depth(mgmt_port, 'encode_worker')
+    fail('encode_worker not drained after %ss: (%s, %s)' % (timeout, pending, unacked))
 
 
 def run(cmd, *, input_bytes=None, check=True):
@@ -74,6 +101,7 @@ def main():
             run(['docker', 'start', ingest])
 
     if not args.skip_queue:
+        wait_encode_worker_drained(mgmt_port)
         print('=== queue_routing (host) ===')
         script = (contract_dir / 'queue_routing.py').read_text()
         script = script.replace('veda-py313-veda-web-1', web)
