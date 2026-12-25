@@ -94,6 +94,8 @@ PERSISTENCE_KEYS = ('course', 'course_title', 'course_status', 'course_blocks', 
 if PHASE == 'before':
     scorm, assets = load_acceptance_manifests()
     snapshot = current_state(scorm, assets)
+    if os.environ.get('BRINGUP_DELIVERY_BASELINE_REPLACE') == '1':
+        baseline_path.unlink(missing_ok=True)
     descriptor = os.open(baseline_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, 'w') as output:
         output.write(json.dumps(snapshot, indent=2, sort_keys=True) + '\n')

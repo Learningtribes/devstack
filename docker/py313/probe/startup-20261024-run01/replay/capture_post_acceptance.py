@@ -16,8 +16,16 @@ RUNTIME_PYTHON = '/edx/app/edxapp/venvs/edxapp/bin/python'
 
 RUNTIME_PROBES = (
     ('milestone-seed', '/startup/seed_milestone_relationship_types.py', 'startup_lms'),
-    ('worker-grades', '/startup/probe_worker_grades_runtime.py', 'startup_lms'),
+    ('manage-commands', '/startup/probe_manage_commands_runtime.py', 'startup_lms'),
+    (
+        'delivery-rebaseline',
+        '/startup/snapshot_delivery_before_restart.py',
+        'startup_lms',
+        {'BRINGUP_DELIVERY_BASELINE_REPLACE': '1'},
+    ),
     ('delivery-verify', '/startup/verify_delivery_after_restart.py', 'startup_lms'),
+    ('celery-routing', '/startup/probe_celery_routing_runtime.py', 'startup_lms'),
+    ('worker-grades', '/startup/probe_worker_grades_runtime.py', 'startup_lms'),
     ('scorm-socket', '/startup/test_scorm_socket_runtime.py', 'startup_cms'),
     ('content-assets', '/startup/probe_content_assets.py', 'startup_cms'),
     ('file-storage', '/startup/test_file_storage_runtime.py', 'startup_lms'),
@@ -42,9 +50,11 @@ def main():
         rc = capture(config, label, cmd, show_output=False)
         if rc:
             failures.append(label)
-    for name, script, settings in RUNTIME_PROBES:
+    for probe in RUNTIME_PROBES:
+        name, script, settings = probe[:3]
+        extra_env = probe[3] if len(probe) > 3 else None
         label = args.label_prefix + '-' + name
-        cmd = docker_exec(config, RUNTIME_PYTHON, '-u', script, settings=settings)
+        cmd = docker_exec(config, RUNTIME_PYTHON, '-u', script, settings=settings, extra_env=extra_env)
         rc = capture(config, label, cmd, show_output=False)
         if rc:
             failures.append(label)

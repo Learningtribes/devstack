@@ -232,6 +232,11 @@ class BringUpTests(LocalRunFixture):
     def test_stage_order_matches_the_documented_sequence_and_can_skip_unit_tests(self):
         self.assertEqual([name for name, _ in bring_up.stages(self.config_path, False)], self.NAMES)
         self.assertEqual([name for name, _ in bring_up.stages(self.config_path, True)], self.NAMES[1:])
+        optional = [name for name, _ in bring_up.stages(
+            self.config_path, False, capture_post_acceptance=True, capture_label_prefix='run-bringup',
+        )]
+        self.assertEqual(optional[:-1], self.NAMES)
+        self.assertEqual(optional[-1], 'post-acceptance')
         commands = dict(bring_up.stages(self.config_path, False))
         self.assertEqual(commands['create'][-3:], ['--config', str(self.config_path), 'create'])
         self.assertTrue(commands['schema'][2].endswith('replay_after_install.py'))

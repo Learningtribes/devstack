@@ -131,8 +131,16 @@ workers after Platform changes that affect Celery tasks or completion handlers
 skip `CourseGradeFactory.update` / `COURSE_GRADE_CHANGED` completion sync.
 
 `capture_post_acceptance.py --config ... --label-prefix <unique>` runs HTTP smoke (host) plus
-milestone seed, F8-WORKER, delivery verify, SCORM socket, GridFS assets and django-pyfs storage
-probes; outputs land in `evidence_dir` as `<prefix>-*.txt`.
+milestone seed, `manage.py lms check` and `fail_old_tasks --dry-run` exit codes, delivery rebaseline
+(`BRINGUP_DELIVERY_BASELINE_REPLACE=1`) and verify (before Celery worker probes that mutate
+completion state), isolated Celery queue routing (+ idempotent grade recalc dispatch), F8-WORKER,
+SCORM socket, GridFS assets and django-pyfs storage probes; outputs land in `evidence_dir`
+as `<prefix>-*.txt`. For a genuine restart persistence check, use
+`capture_delivery_restart_persistence.py --config ... --label-prefix <unique>` (rebaseline with
+replace, `restart.py`, verify) or manually `snapshot_delivery_before_restart.py` without replace,
+restart services, then `verify_delivery_after_restart.py`. `bring_up.py --capture-post-acceptance` appends that bundle as
+a final stage with label prefix `<run_id>-bringup-<UTC timestamp>` (one evidence capture per
+bring-up).
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
