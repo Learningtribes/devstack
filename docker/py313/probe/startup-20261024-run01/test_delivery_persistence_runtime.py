@@ -4,6 +4,10 @@ import json
 import os
 from pathlib import Path
 
+import django
+
+django.setup()
+
 from django.contrib.auth import get_user_model
 from courseware.models import StudentModule
 from completion.models import BlockCompletion
