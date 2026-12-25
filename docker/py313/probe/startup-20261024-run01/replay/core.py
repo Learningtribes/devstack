@@ -1242,7 +1242,7 @@ def docker_exec(config, *args, settings=None, detached=False, interactive=False,
             *flags, config['runtime_container'], *args]
 
 
-def capture(config, label, command, *, show_output=True):
+def capture(config, label, command, *, show_output=True, extra_env=None):
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', label):
         fail('Invalid output label')
     root = Path(config['evidence_dir'])
@@ -1252,7 +1252,10 @@ def capture(config, label, command, *, show_output=True):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     start = datetime.datetime.now(datetime.timezone.utc).isoformat()
     try:
-        result = subprocess.run(command, env=environment(config), capture_output=True, text=True)
+        env = environment(config)
+        if extra_env:
+            env.update(extra_env)
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
         output = result.stdout + result.stderr
         for value in replacements:
             output = output.replace(value, '<redacted>')

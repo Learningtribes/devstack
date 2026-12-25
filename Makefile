@@ -412,6 +412,11 @@ py313-sync-startup: ## Copy probe scripts from the Devstack checkout into the ru
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/sync_startup_to_runtime.py --config "$(BRINGUP_CONFIG)"
 
+py313-browser-smoke: ## Minimal Playwright Studio+LMS login smoke (LABEL=<unique> required; needs e2e-browser node_modules)
+	$(py313_require_config)
+	@test -n "$(LABEL)" || { echo "set LABEL to a unique evidence label" >&2; exit 2; }
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/capture_browser_smoke.py --config "$(BRINGUP_CONFIG)" --label "$(LABEL)"
+
 py313-rebuild-assets: ## Rebuild XModule + Sass/webpack into the Platform tree (no collectstatic; then py313-restart)
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/rebuild.py --config "$(BRINGUP_CONFIG)" assets

@@ -146,6 +146,8 @@ per bring-up). On an existing run: `make py313-attach-localstack BRINGUP_CONFIG=
 `make py313-capture-post-acceptance BRINGUP_CONFIG=... LABEL_PREFIX=<unique>`; delivery restart
 evidence uses `make py313-capture-delivery-restart ...`. Long-lived runs:
 `make py313-sync-startup BRINGUP_CONFIG=...` copies probe scripts into `/startup`.
+Gate 1 sampler (not the full 463-test suite): `make py313-browser-smoke BRINGUP_CONFIG=... LABEL=<unique>`
+requires Chrome and `py313-runs/e2e-browser/node_modules` (or `E2E_BROWSER_NODE_MODULES`).
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
