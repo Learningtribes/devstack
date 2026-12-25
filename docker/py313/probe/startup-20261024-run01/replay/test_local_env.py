@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -488,6 +489,16 @@ class SuperuserRuntimeTests(unittest.TestCase):
         import ensure_superuser
         self.assertEqual(ensure_superuser.SCRIPT, '/startup/replay/superuser_runtime.py')
         self.assertTrue((HERE / 'superuser_runtime.py').is_file())
+
+
+class CaptureDeliveryRestartTests(unittest.TestCase):
+    def test_rejects_invalid_label_prefix_characters(self):
+        import capture_delivery_restart_persistence as module
+        with patch.object(sys, 'argv', ['capture_delivery_restart_persistence.py',
+                                        '--config', '/tmp/config.json',
+                                        '--label-prefix', 'bad prefix']):
+            with self.assertRaises(SystemExit):
+                module.main()
 
 
 if __name__ == '__main__':
