@@ -133,8 +133,10 @@ skip `CourseGradeFactory.update` / `COURSE_GRADE_CHANGED` completion sync.
 `capture_post_acceptance.py --config ... --label-prefix <unique>` runs HTTP smoke (host) plus
 milestone seed, `manage.py lms check` and `fail_old_tasks --dry-run` exit codes, delivery rebaseline
 (`BRINGUP_DELIVERY_BASELINE_REPLACE=1`) and verify (before Celery worker probes that mutate
-completion state), isolated Celery queue routing (+ idempotent grade recalc dispatch), F8-WORKER,
-SCORM socket, GridFS assets and django-pyfs storage probes; outputs land in `evidence_dir`
+completion state), completion signal disconnect/reconnect, isolated Celery queue routing (+ idempotent progress/grade
+dispatches), F8-WORKER, optional LocalStack S3 roundtrip (`attach_localstack.py` first if
+`py313.localstack` is not on the run network), SCORM socket, GridFS assets and django-pyfs storage
+probes; outputs land in `evidence_dir`
 as `<prefix>-*.txt`. For a genuine restart persistence check, use
 `capture_delivery_restart_persistence.py --config ... --label-prefix <unique>` (rebaseline with
 replace, `restart.py`, verify) or manually `snapshot_delivery_before_restart.py` without replace,

@@ -14,7 +14,10 @@ from django.contrib.auth import get_user_model
 
 from acceptance_context import course_key
 from common.djangoapps.student.models import CourseEnrollment
-from lms.djangoapps.grades.tasks import recalculate_course_and_subsection_grades_for_user
+from lms.djangoapps.grades.tasks import (
+    calculate_course_progress,
+    recalculate_course_and_subsection_grades_for_user,
+)
 
 TIMEOUT = int(os.environ.get('BRINGUP_WORKER_PROBE_TIMEOUT', '180'))
 ROOT = Path(os.environ.get('BRINGUP_APP_ROOT', '/edx/app/edxapp')) / 'py313'
@@ -77,14 +80,21 @@ def main():
         raise AssertionError('learner not enrolled in acceptance course')
 
     grade_kwargs = {'user_id': learner.id, 'course_key': str(course)}
+    progress_kwargs = {'course_id': str(course), 'user_id': learner.id}
     records = []
-    for label in ('idempotent_grade_recalc_1', 'idempotent_grade_recalc_2'):
+    for label, task, kwargs in (
+        ('idempotent_progress_1', calculate_course_progress, progress_kwargs),
+        ('idempotent_progress_2', calculate_course_progress, progress_kwargs),
+        ('idempotent_grade_recalc_1', recalculate_course_and_subsection_grades_for_user, grade_kwargs),
+        ('idempotent_grade_recalc_2', recalculate_course_and_subsection_grades_for_user, grade_kwargs),
+    ):
         started = time.monotonic()
-        async_result = recalculate_course_and_subsection_grades_for_user.apply_async(kwargs=grade_kwargs)
+        async_result = task.apply_async(kwargs=kwargs)
         async_result.get(timeout=TIMEOUT, propagate=True)
         records.append(
             {
                 'label': label,
+                'task': task.name,
                 'task_id': async_result.id,
                 'elapsed_s': round(time.monotonic() - started, 2),
             }
@@ -95,6 +105,12 @@ def main():
         'queue_prefix': prefix,
         'queues_verified': queues,
         'grades_route': grades_route,
+        'celery_retry_budget': {
+            'calculate_course_progress': calculate_course_progress.max_retries,
+            'recalculate_course_and_subsection_grades_for_user': (
+                recalculate_course_and_subsection_grades_for_user.max_retries
+            ),
+        },
         'idempotent_dispatches': records,
     }
     EVIDENCE_PATH.write_text(json.dumps(evidence, indent=2, sort_keys=True) + '\n')
