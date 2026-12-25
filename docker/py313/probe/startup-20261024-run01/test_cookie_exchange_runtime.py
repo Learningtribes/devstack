@@ -9,7 +9,7 @@ from openedx.core.djangoapps.safe_sessions.middleware import SafeCookieData
 from django.test import Client
 from django.utils import timezone
 from oauth2_provider.models import Application, AccessToken
-from student.models import UserProfile
+from common.djangoapps.student.models import UserProfile
 from openedx.core.djangoapps.site_configuration.models import SiteConfiguration
 
 client = Client(enforce_csrf_checks=True, HTTP_HOST=settings.LMS_BASE)

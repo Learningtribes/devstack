@@ -7,14 +7,14 @@ from PIL import Image
 django.setup()
 from django.contrib.auth import get_user_model
 from xmodule.modulestore.django import modulestore
-from student.models import CourseEnrollment,UserProfile
+from common.djangoapps.student.models import CourseEnrollment,UserProfile
 from completion.models import BlockCompletion
 from courseware.models import StudentModule
 
 values=json.loads(Path('/startup/.acceptance-credentials.json').read_text())
 from acceptance_context import course_key
-from student.auth import STUDIO_RELEASE_COURSE, get_user_permissions, has_course_author_access, user_has_role
-from student.roles import (
+from common.djangoapps.student.auth import STUDIO_RELEASE_COURSE, get_user_permissions, has_course_author_access, user_has_role
+from common.djangoapps.student.roles import (
     CONTENT_EDITOR_LEVEL,
     STUDIO_ADMIN_ACCESS_GROUP,
     CourseInstructorRole,

@@ -98,7 +98,7 @@ pw="$(openssl rand -hex 16)Aa1!"
 # shellcheck disable=SC2016  # the snippet runs inside the pod
 create='import sys
 from django.contrib.auth.models import User
-from student.models import UserProfile
+from common.djangoapps.student.models import UserProfile
 password = sys.stdin.readline().strip()
 User.objects.filter(username="'"$SMOKE_USER"'").delete()
 user = User.objects.create_user("'"$SMOKE_USER"'", "'"$SMOKE_EMAIL"'", password)

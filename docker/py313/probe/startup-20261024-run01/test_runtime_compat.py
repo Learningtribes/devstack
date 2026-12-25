@@ -29,7 +29,7 @@ from django.test import RequestFactory
 from django.utils import timezone
 from oauth2_provider.models import Application, AccessToken
 from rest_framework.exceptions import AuthenticationFailed
-from openedx.core.lib.api.authentication import OAuth2AuthenticationAllowInactiveUser, OAuth2Authentication
+from openedx.core.lib.api.authentication import BearerAuthenticationAllowInactiveUser, BearerAuthentication
 import markdown
 
 
@@ -54,7 +54,7 @@ class BearerTests(unittest.TestCase):
             token='unit-expired-token', expires=timezone.now()-timedelta(minutes=5), scope='read')
 
     def auth(self, header):
-        return OAuth2AuthenticationAllowInactiveUser().authenticate(
+        return BearerAuthenticationAllowInactiveUser().authenticate(
             RequestFactory().get('/api', HTTP_AUTHORIZATION=header))
 
     def test_dot_secret_hashed(self):
@@ -73,7 +73,7 @@ class BearerTests(unittest.TestCase):
 
     def test_active_authentication_rejects_inactive(self):
         with self.assertRaises(AuthenticationFailed):
-            OAuth2Authentication().authenticate(RequestFactory().get('/api',
+            BearerAuthentication().authenticate(RequestFactory().get('/api',
                 HTTP_AUTHORIZATION='Bearer unit-valid-token'))
 
     def test_other_auth_ignored(self):

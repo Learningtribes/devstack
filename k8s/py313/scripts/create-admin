@@ -23,7 +23,7 @@ unset again
 python_code=$(cat <<'PY'
 import os, sys
 from django.contrib.auth import get_user_model
-from student.models import UserProfile
+from common.djangoapps.student.models import UserProfile
 password = sys.stdin.read()
 U = get_user_model()
 u, created = U.objects.get_or_create(username=os.environ['ADMIN_USER'], defaults={'email': os.environ['ADMIN_EMAIL']})

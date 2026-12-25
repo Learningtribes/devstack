@@ -7,7 +7,7 @@ from pathlib import Path
 from django.contrib.auth import get_user_model
 from courseware.models import StudentModule
 from completion.models import BlockCompletion
-from student.models import CourseEnrollment
+from common.djangoapps.student.models import CourseEnrollment
 from opaque_keys.edx.keys import AssetKey, UsageKey
 from xmodule.contentstore.django import contentstore
 from xmodule.modulestore.django import modulestore

@@ -14,7 +14,7 @@ django.setup()
 from django.contrib.auth import get_user_model
 from opaque_keys.edx.keys import CourseKey
 from openedx.core.djangoapps.content.course_overviews.models import CourseOverview
-from student.models import CourseAccessRole, UserProfile
+from common.djangoapps.student.models import CourseAccessRole, UserProfile
 from course.models import PrivilegeFlag, UserPrivilegeFlag, CoursePrivilegeFlag
 from lms.djangoapps.program_enrollments.models import ProgramAccessRole
 from lms.djangoapps.program_enrollments.program_team_roles import ProgramStaffRoles

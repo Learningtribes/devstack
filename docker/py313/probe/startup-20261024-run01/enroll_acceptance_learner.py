@@ -12,7 +12,7 @@ django.setup()
 
 from django.contrib.auth import get_user_model
 from opaque_keys.edx.keys import CourseKey
-from student.models import CourseEnrollment
+from common.djangoapps.student.models import CourseEnrollment
 
 
 credentials = json.loads(Path('/startup/.acceptance-credentials.json').read_text())

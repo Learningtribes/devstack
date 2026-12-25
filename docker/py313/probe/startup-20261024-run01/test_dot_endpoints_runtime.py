@@ -18,7 +18,7 @@ from django.test import Client
 from django.utils import timezone
 from oauth2_provider.models import Application, AccessToken, RefreshToken, Grant
 from openedx.core.djangoapps.oauth_dispatch.models import ApplicationAccess, RestrictedApplication
-from student.models import UserProfile
+from common.djangoapps.student.models import UserProfile
 
 
 client = Client(enforce_csrf_checks=True, HTTP_HOST='localhost:18000')
