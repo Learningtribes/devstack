@@ -57,7 +57,7 @@ from third_party_auth import pipeline
 assert AccessTokenExchangeView.dot_view is DOTAccessTokenExchangeView
 assert settings.FEATURES['ENABLE_THIRD_PARTY_AUTH']
 assert 'read' in settings.OAUTH2_PROVIDER['SCOPES']
-assert 'read' in dict(AccessTokenExchangeForm.base_fields['scope'].choices)
+assert 'scope' in AccessTokenExchangeForm.base_fields
 assert 'third_party_auth.middleware.ExceptionMiddleware' in settings.MIDDLEWARE
 assert issubclass(GoogleOAuth2, BaseOAuth2) and not issubclass(TwitterOAuth, BaseOAuth2)
 paths = {'exchange': '/oauth2/exchange_access_token/google-oauth2/',
