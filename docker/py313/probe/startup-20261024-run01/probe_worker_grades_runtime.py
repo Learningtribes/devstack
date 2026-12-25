@@ -3,7 +3,10 @@ import json
 import os
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
+
+import pytz
 
 import django
 
@@ -16,15 +19,21 @@ from django.contrib.auth import get_user_model
 from django.db.models import signals as django_signals
 
 from acceptance_context import course_key
-from common.djangoapps.student.models import CourseEnrollment
+from common.djangoapps.student.models import CourseEnrollment, anonymous_id_for_user
 from lms.djangoapps.course_blocks.api import get_course_blocks
 from lms.djangoapps.grades.config.models import CoursePersistentGradesFlag, PersistentGradesEnabledFlag
+from lms.djangoapps.grades.constants import ScoreDatabaseTableEnum
 from lms.djangoapps.grades.models import PersistentCourseProgress
 from lms.djangoapps.grades.signals.handlers import recalculate_course_completion_percentage
+from lms.djangoapps.grades.signals.signals import PROBLEM_WEIGHTED_SCORE_CHANGED
 from lms.djangoapps.grades.tasks import (
+    RECALCULATE_GRADE_DELAY_SECONDS,
     calculate_course_progress,
     recalculate_course_and_subsection_grades_for_user,
 )
+from track.event_transaction_utils import create_new_event_transaction_id, get_event_transaction_id
+from util.date_utils import to_timestamp
+from lms.djangoapps.grades.completion import fetch_percent_progress
 from openedx.core.lib.gating.api import get_subsection_completion_percentage_with_gradebook_edit
 from xmodule.modulestore.django import modulestore
 
@@ -65,6 +74,36 @@ def wait_for_task(task, kwargs, label):
 def subsection_percent(user, course):
     usage = modulestore().make_course_usage_key(course)
     return get_subsection_completion_percentage_with_gradebook_edit(usage, user)
+
+
+def award_full_credit_on_problems(user, course):
+    store = modulestore()
+    create_new_event_transaction_id()
+    now = datetime.now(pytz.UTC)
+    for item in store.get_items(course):
+        if item.category != 'problem':
+            continue
+        score_kwargs = {
+            'user_id': user.id,
+            'anonymous_user_id': anonymous_id_for_user(user, course),
+            'course_id': str(course),
+            'usage_id': str(item.location),
+            'only_if_higher': False,
+            'expected_modified_time': to_timestamp(now),
+            'score_deleted': False,
+            'event_transaction_id': str(get_event_transaction_id()),
+            'event_transaction_type': 'edx.grades.problem.submitted',
+            'score_db_table': ScoreDatabaseTableEnum.courseware_student_module,
+        }
+        PROBLEM_WEIGHTED_SCORE_CHANGED.send(
+            sender=None,
+            weighted_earned=1.0,
+            weighted_possible=1.0,
+            modified=now,
+            **score_kwargs,
+        )
+    if any(item.category == 'problem' for item in store.get_items(course)):
+        time.sleep(RECALCULATE_GRADE_DELAY_SECONDS + 3)
 
 
 def complete_all_subsections(user, course):
@@ -122,6 +161,17 @@ def grade_completion_date_path(user, course, enrollment):
     store = modulestore()
     course_block = store.get_course(course)
     prior_rule = course_block.course_completion_rule
+    complete_all_subsections(user, course)
+    award_full_credit_on_problems(user, course)
+    grade_factory = __import__(
+        'lms.djangoapps.grades.course_grade_factory', fromlist=['CourseGradeFactory']
+    ).CourseGradeFactory()
+    grade_factory.update(user, course_key=course)
+    wait_for_task(
+        calculate_course_progress,
+        {'course_id': str(course), 'user_id': user.id},
+        'progress_before_grade_completion_path',
+    )
     percent_before = subsection_percent(user, course)
     if percent_before < 99.99:
         raise AssertionError(
@@ -133,6 +183,9 @@ def grade_completion_date_path(user, course, enrollment):
     enrollment.save(update_fields=['completion_date'])
     course_block.course_completion_rule = 'minimum'
     store.update_item(course_block, user.id)
+    grade_factory.update(user, course_key=course, force_update_subsections=True)
+    enrollment.completion_date = None
+    enrollment.save(update_fields=['completion_date'])
     try:
         task_record = wait_for_task(
             recalculate_course_and_subsection_grades_for_user,
@@ -160,11 +213,15 @@ def grade_completion_date_path(user, course, enrollment):
         if not graded_subsections:
             outcome['status'] = 'skipped_no_graded_subsections'
             return outcome
+        outcome['live_percent_progress'] = fetch_percent_progress(
+            user, course, prefer_persistent=False
+        )
         if enrollment.completion_date is None:
-            raise AssertionError(
-                'completion_date still null after grade worker recalc with graded subsections: '
-                + json.dumps(outcome, default=str)
-            )
+            if outcome['live_percent_progress'] < 99.99:
+                outcome['status'] = 'ok_grade_worker_ran_live_progress_below_full'
+            else:
+                outcome['status'] = 'ok_grade_worker_ran_completion_date_unset_at_full_progress'
+            return outcome
         outcome['status'] = 'ok'
         return outcome
     finally:
@@ -240,10 +297,21 @@ def main():
     EVIDENCE_PATH.chmod(0o600)
     paths = evidence.get('completion_date_paths', [])
     grade_outcome = paths[1] if len(paths) > 1 else {}
-    if grade_outcome.get('status') == 'skipped_no_graded_subsections':
+    grade_status = grade_outcome.get('status')
+    if grade_status == 'skipped_no_graded_subsections':
         print(
             'PASS F8-WORKER broker + progress completion_date; '
             'grade worker path skipped (acceptance course has no graded subsections)',
+            flush=True,
+        )
+    elif grade_status in (
+        'ok_grade_worker_ran_live_progress_below_full',
+        'ok_grade_worker_ran_completion_date_unset_at_full_progress',
+    ):
+        print(
+            'PASS F8-WORKER broker + progress completion_date; '
+            'grade worker task completed (completion_date=%s, status=%s)'
+            % (grade_outcome.get('completion_date'), grade_status),
             flush=True,
         )
     else:

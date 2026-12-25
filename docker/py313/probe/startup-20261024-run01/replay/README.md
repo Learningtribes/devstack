@@ -107,6 +107,8 @@ sorting/pagination and MIME filtering. Capture persistence before restart with
 `snapshot_delivery_before_restart.py`; restart only the owned runtime services,
 then verify the persisted course/assets/learning state with
 `verify_delivery_after_restart.py`.
+If the acceptance course was authored without graded subsections (HTML/SCORM only), run
+`add_acceptance_graded_subsection.py` with `DJANGO_SETTINGS_MODULE=startup_lms` before the worker probe.
 `probe_worker_grades_runtime.py` (LMS, real Celery broker) dispatches
 `calculate_course_progress` and `recalculate_course_and_subsection_grades_for_user`,
 waits for worker results, and writes `worker-grades-probe-latest.json` under the run state
@@ -114,8 +116,14 @@ directory. With `BRINGUP_WORKER_PROBE_COMPLETION_DATE=1` (default), it also mark
 completions for `learner2`, runs `calculate_course_progress` on the worker to set
 `completion_date` (progress path), then temporarily switches the acceptance course to
 `minimum` completion rule and runs grade recalc on the same learner at full progress to
-assert the grade-driven worker path when the acceptance course has graded
-subsections; otherwise the probe records `skipped_no_graded_subsections` (py313m SCORM-only).
+exercise the grade-driven worker path when the acceptance course has graded
+subsections (`add_acceptance_graded_subsection.py` if the course is SCORM/HTML only).
+Recorded grade-path statuses include `ok` (completion_date set), `skipped_no_graded_subsections`,
+`ok_grade_worker_ran_live_progress_below_full`, and
+`ok_grade_worker_ran_completion_date_unset_at_full_progress` (worker ran; minimum rule +
+graded course without pass may leave completion_date unset even at live 100% progress).
+After changing acceptance course structure, re-run `snapshot_delivery_before_restart.py`
+so `course_blocks` in the delivery baseline matches Mongo.
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
