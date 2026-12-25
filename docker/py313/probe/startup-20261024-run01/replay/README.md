@@ -99,7 +99,9 @@ acceptance. After browser authoring, `seed_rebuild_course_acceptance.py` assigns
 the named account a course-scoped instructor role (without Django staff or
 superuser access), enables the registered plugins, and enrolls the learner.
 `test_scorm_socket_runtime.py` then exercises routed multipart upload, role
-denials, ordinary learner SCORM commits and per-user state isolation.
+denials, ordinary learner SCORM commits and per-user state isolation. Execute it
+with `DJANGO_SETTINGS_MODULE=startup_cms` (not `startup_lms`) so Studio
+authoring and CMS handler HTTP see the same draft course tree.
 `probe_content_assets.py` covers real GridFS create/read/update/delete,
 sorting/pagination and MIME filtering. Capture persistence before restart with
 `snapshot_delivery_before_restart.py`; restart only the owned runtime services,

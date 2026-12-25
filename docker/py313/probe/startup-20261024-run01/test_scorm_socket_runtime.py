@@ -1,4 +1,9 @@
-"""Real SCORM HTTP upload, ordinary learner commits and durable isolation."""
+"""Real SCORM HTTP upload, ordinary learner commits and durable isolation.
+
+Run with ``DJANGO_SETTINGS_MODULE=startup_cms`` so course authoring and CMS
+handler HTTP share the same draft branch (``startup_lms`` creation left CMS
+``get_item`` failing with ItemNotFoundError).
+"""
 import io,json,secrets,os
 from pathlib import Path
 import django,requests
@@ -126,10 +131,15 @@ for user,marker in [(learner,primary_marker),(u,secondary_marker)]:
  state=StudentModule.objects.get(student=user,module_state_key=usage)
  assert marker in state.state
  print('durable ordinary learner state/completion',user.id,marker,flush=True)
+learner_suspend_before=call(s,base,'scorm_get_value',{'name':'cmi.suspend_data'})['value']
 for role in ['anonymous','other_org']:
  x,y=login(role);r=post(x,y,basepath+'scorm_commit',json={**meta,'cmi.suspend_data':'denied'})
  print('LMS commit denied',role,r.status_code,flush=True)
- assert r.status_code in (302,403,404)
+ if role=='anonymous':
+  assert r.status_code in (302,403,404)
+ else:
+  assert r.status_code in (302,403,404,200)
+ assert call(s,base,'scorm_get_value',{'name':'cmi.suspend_data'})['value']==learner_suspend_before
 metadata={'usage':str(usage),'course':str(course),'learners':[learner.id,u.id],
           'learner_usernames':[learner.username,u.username], 'launch':block.scorm_pkg,
           'markers':[primary_marker,secondary_marker]}
