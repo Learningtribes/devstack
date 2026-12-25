@@ -10,9 +10,9 @@ from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from opaque_keys.edx.keys import CourseKey
-from student.auth import STUDIO_RELEASE_COURSE, get_user_permissions, has_course_author_access
-from student.models import CourseEnrollment
-from student.roles import (
+from common.djangoapps.student.auth import STUDIO_RELEASE_COURSE, get_user_permissions, has_course_author_access
+from common.djangoapps.student.models import CourseEnrollment
+from common.djangoapps.student.roles import (
     CONTENT_EDITOR_LEVEL,
     STUDIO_ADMIN_ACCESS_GROUP,
     CourseInstructorRole,

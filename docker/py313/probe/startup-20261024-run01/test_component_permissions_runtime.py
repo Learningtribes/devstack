@@ -10,9 +10,9 @@ from django.test import RequestFactory
 from opaque_keys.edx.keys import CourseKey
 
 from contentstore.views.component import component_handler
-from student.auth import has_course_author_access
-from student.models import UserProfile
-from student.roles import CourseStaffRole, STUDIO_ADMIN_ACCESS_GROUP
+from common.djangoapps.student.auth import has_course_author_access
+from common.djangoapps.student.models import UserProfile
+from common.djangoapps.student.roles import CourseStaffRole, STUDIO_ADMIN_ACCESS_GROUP
 from xmodule.modulestore.django import modulestore
 
 from acceptance_context import course_key

@@ -8,7 +8,7 @@ forwards them by name, so the password never appears on a command line. Never pr
 import os
 
 from django.contrib.auth import get_user_model
-from student.models import UserProfile
+from common.djangoapps.student.models import UserProfile
 
 username = os.environ.get('BRINGUP_DEV_SUPERUSER_USERNAME', 'edx')
 email = os.environ.get('BRINGUP_DEV_SUPERUSER_EMAIL', 'edx@example.com')

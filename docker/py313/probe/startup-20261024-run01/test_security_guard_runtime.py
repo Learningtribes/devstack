@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-from student.views.admin_panel import AdminPanel
+from common.djangoapps.student.views.admin_panel import AdminPanel
 from openedx.core.djangoapps.oauth_dispatch.dot_overrides.validators import EdxOAuth2Validator
 from openedx.core.djangoapps.safe_sessions.middleware import SafeCookieData, SafeCookieError
 

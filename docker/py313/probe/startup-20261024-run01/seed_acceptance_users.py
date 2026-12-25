@@ -5,8 +5,8 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from student.models import UserProfile
-from student.roles import (
+from common.djangoapps.student.models import UserProfile
+from common.djangoapps.student.roles import (
     GLOBAL_INSTRUCTOR_ACCESS_GROUP,
     GLOBAL_PLATFORM_ADMIN_ACCESS_GROUP,
     STUDIO_ADMIN_ACCESS_GROUP,
