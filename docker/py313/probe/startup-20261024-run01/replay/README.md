@@ -107,6 +107,15 @@ sorting/pagination and MIME filtering. Capture persistence before restart with
 `snapshot_delivery_before_restart.py`; restart only the owned runtime services,
 then verify the persisted course/assets/learning state with
 `verify_delivery_after_restart.py`.
+`probe_worker_grades_runtime.py` (LMS, real Celery broker) dispatches
+`calculate_course_progress` and `recalculate_course_and_subsection_grades_for_user`,
+waits for worker results, and writes `worker-grades-probe-latest.json` under the run state
+directory. With `BRINGUP_WORKER_PROBE_COMPLETION_DATE=1` (default), it also marks subsection
+completions for `learner2`, runs `calculate_course_progress` on the worker to set
+`completion_date` (progress path), then temporarily switches the acceptance course to
+`minimum` completion rule and runs grade recalc on the same learner at full progress to
+assert the grade-driven worker path when the acceptance course has graded
+subsections; otherwise the probe records `skipped_no_graded_subsections` (py313m SCORM-only).
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
@@ -119,7 +128,8 @@ It also supports CMS and explicit registered settings such as `startup_schema`.
 `run.py --config ... test cms <unique-label> <Django-test-selector>` runs a
 targeted CMS test with the Python 3.13 legacy nose adapter, the replay's isolated
 runtime, database and authenticated local Mongo test namespace. LMS tests use
-the same form with `lms`. The command and output are captured under the supplied
+the same form with `lms`. Tests run with `DJANGO_SETTINGS_MODULE=startup_lms` or
+`startup_cms` (bringup MySQL and URLconf), not `lms.envs.test`. The command and output are captured under the supplied
 unique label. The test adapter honors the replay's `BRINGUP_PLATFORM_ROOT` instead
 of depending on a platform source path from another container.
 `shell.py --config ... lms|cms` (or `make lms-shell` / `make cms-shell` /

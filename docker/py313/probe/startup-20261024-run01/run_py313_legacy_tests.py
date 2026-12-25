@@ -12,6 +12,7 @@ import secrets
 import sys
 import types
 
+os.environ.setdefault("TESTING", "True")
 os.environ.setdefault("EDXAPP_TEST_MONGO_HOST", "mongo")
 os.environ.setdefault("EDXAPP_TEST_MONGO_PORT", "27017")
 os.environ.setdefault("PY36_R1_MONGO_DB_PREFIX", "py313_scorm_test_" + secrets.token_hex(5))
