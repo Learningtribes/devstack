@@ -326,10 +326,11 @@ py313-new-run: ## Create a new Python 3.13 run directory and config; prints the 
 	$(py313_require_new_run)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)
 
-py313-up: ## Create a run and bring up the complete local LMS/Studio environment (same variables as py313-new-run; SKIP_UNIT_TESTS=1)
+py313-up: ## Create a run and bring up the complete local LMS/Studio environment (same variables as py313-new-run; SKIP_UNIT_TESTS=1; CAPTURE_POST_ACCEPTANCE=1 appends capture_post_acceptance)
 	$(py313_require_new_run)
 	@CONFIG=$$($(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)) && \
-	  $(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/bring_up.py --config "$$CONFIG" $(if $(SKIP_UNIT_TESTS),--skip-unit-tests)
+	  $(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/bring_up.py --config "$$CONFIG" $(if $(SKIP_UNIT_TESTS),--skip-unit-tests) \
+	  $(if $(CAPTURE_POST_ACCEPTANCE),--capture-post-acceptance)
 
 py313-dev-up: RUN_ID ?= $(BRINGUP_DEV_RUN_ID)
 py313-dev-up: LMS_PORT ?= 18000

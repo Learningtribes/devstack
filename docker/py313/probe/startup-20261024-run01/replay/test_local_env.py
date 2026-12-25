@@ -501,5 +501,27 @@ class CaptureDeliveryRestartTests(unittest.TestCase):
                 module.main()
 
 
+class AttachLocalstackTests(LocalRunFixture):
+    def argv(self):
+        return ['attach_localstack.py', '--config', str(self.config_path)]
+
+    def test_exits_when_localstack_container_is_missing(self):
+        import attach_localstack as module
+        with patch.object(sys, 'argv', self.argv()), patch.object(module, 'ownership'), \
+             patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaises(SystemExit):
+                module.main()
+
+    def test_no_connect_when_already_attached(self):
+        import attach_localstack as module
+        with patch.object(sys, 'argv', self.argv()), patch.object(module, 'ownership'), \
+             patch.object(module, 'attached', return_value=True), \
+             patch.object(module.subprocess, 'run') as run, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            module.main()
+            run.assert_not_called()
+            self.assertIn('already on', out.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()
