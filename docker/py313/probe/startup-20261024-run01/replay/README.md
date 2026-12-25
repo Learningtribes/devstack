@@ -124,6 +124,11 @@ Recorded grade-path statuses include `ok` (completion_date set), `skipped_no_gra
 graded course without pass may leave completion_date unset even at live 100% progress).
 After changing acceptance course structure, re-run `snapshot_delivery_before_restart.py`
 so `course_blocks` in the delivery baseline matches Mongo.
+When the runtime uses a **live-mounted** Platform tree (`platform_mount: live`), restart LMS/CMS
+workers after Platform changes that affect Celery tasks or completion handlers
+(`restart.py --config ...`, or `make py313-status` bring-up's restart stage) before
+`probe_worker_grades_runtime.py`; otherwise workers keep stale task code and grade recalc may
+skip `CourseGradeFactory.update` / `COURSE_GRADE_CHANGED` completion sync.
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
