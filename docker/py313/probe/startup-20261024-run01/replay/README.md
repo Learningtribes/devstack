@@ -130,6 +130,10 @@ workers after Platform changes that affect Celery tasks or completion handlers
 `probe_worker_grades_runtime.py`; otherwise workers keep stale task code and grade recalc may
 skip `CourseGradeFactory.update` / `COURSE_GRADE_CHANGED` completion sync.
 
+`capture_post_acceptance.py --config ... --label-prefix <unique>` runs HTTP smoke (host) plus
+milestone seed, F8-WORKER, delivery verify, SCORM socket, GridFS assets and django-pyfs storage
+probes; outputs land in `evidence_dir` as `<prefix>-*.txt`.
+
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
 `destroy_run.py` (`make py313-status` / `make py313-destroy`); see the quickstart in
