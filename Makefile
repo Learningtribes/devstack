@@ -392,6 +392,26 @@ py313-restart: ## Restart LMS and Studio of the development environment so they 
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/restart.py --config "$(BRINGUP_CONFIG)"
 
+py313-attach-localstack: ## Connect py313.localstack to this run's network if not already attached
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/attach_localstack.py --config "$(BRINGUP_CONFIG)"
+
+py313-capture-post-acceptance: ## Run Gate 3 post-acceptance probes (LABEL_PREFIX=<unique> required; SKIP_SMOKE=1 optional)
+	$(py313_require_config)
+	@test -n "$(LABEL_PREFIX)" || { echo "set LABEL_PREFIX to a unique evidence label stem" >&2; exit 2; }
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/capture_post_acceptance.py --config "$(BRINGUP_CONFIG)" \
+	  --label-prefix "$(LABEL_PREFIX)" $(if $(SKIP_SMOKE),--skip-smoke)
+
+py313-capture-delivery-restart: ## Rebaseline delivery, restart runtime, verify persistence (LABEL_PREFIX=<unique> required)
+	$(py313_require_config)
+	@test -n "$(LABEL_PREFIX)" || { echo "set LABEL_PREFIX to a unique evidence label stem" >&2; exit 2; }
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/capture_delivery_restart_persistence.py --config "$(BRINGUP_CONFIG)" \
+	  --label-prefix "$(LABEL_PREFIX)"
+
+py313-sync-startup: ## Copy probe scripts from the Devstack checkout into the runtime /startup (live runs)
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/sync_startup_to_runtime.py --config "$(BRINGUP_CONFIG)"
+
 py313-rebuild-assets: ## Rebuild XModule + Sass/webpack into the Platform tree (no collectstatic; then py313-restart)
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/rebuild.py --config "$(BRINGUP_CONFIG)" assets

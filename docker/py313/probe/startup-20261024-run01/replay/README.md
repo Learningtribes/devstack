@@ -140,9 +140,12 @@ probes; outputs land in `evidence_dir`
 as `<prefix>-*.txt`. For a genuine restart persistence check, use
 `capture_delivery_restart_persistence.py --config ... --label-prefix <unique>` (rebaseline with
 replace, `restart.py`, verify) or manually `snapshot_delivery_before_restart.py` without replace,
-restart services, then `verify_delivery_after_restart.py`. `bring_up.py --capture-post-acceptance` appends that bundle as
-a final stage with label prefix `<run_id>-bringup-<UTC timestamp>` (one evidence capture per
-bring-up).
+restart services, then `verify_delivery_after_restart.py`. `bring_up.py --capture-post-acceptance` (or `CAPTURE_POST_ACCEPTANCE=1 make py313-up`) appends that
+bundle as a final stage with label prefix `<run_id>-bringup-<UTC timestamp>` (one evidence capture
+per bring-up). On an existing run: `make py313-attach-localstack BRINGUP_CONFIG=...` then
+`make py313-capture-post-acceptance BRINGUP_CONFIG=... LABEL_PREFIX=<unique>`; delivery restart
+evidence uses `make py313-capture-delivery-restart ...`. Long-lived runs:
+`make py313-sync-startup BRINGUP_CONFIG=...` copies probe scripts into `/startup`.
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
