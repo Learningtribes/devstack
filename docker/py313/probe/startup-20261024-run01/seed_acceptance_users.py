@@ -12,6 +12,7 @@ from common.djangoapps.student.roles import (
     STUDIO_ADMIN_ACCESS_GROUP,
 )
 from database_guard import is_replay_database
+from common.djangoapps.util.milestones_helpers import seed_milestone_relationship_types
 
 credentials = json.loads(Path('/startup/.acceptance-credentials.json').read_text())
 run_id = os.environ['BRINGUP_REPLAY_ID']
@@ -70,3 +71,6 @@ for role, spec in ROLE_SPECS.items():
     assert set(user.groups.values_list('name', flat=True)) == set(spec['groups'])
     UserProfile.objects.get_or_create(user=user, defaults={'name': 'Local acceptance ' + role.replace('_', ' ')})
     print('Acceptance role ready:', role, 'created:', created)
+
+seed_milestone_relationship_types()
+print('Milestone relationship types ready')
