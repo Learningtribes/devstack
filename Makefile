@@ -427,6 +427,14 @@ py313-status: ## Show container states, ports and heartbeats of the development 
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/status.py --config "$(BRINGUP_CONFIG)"
 
+py313-localstack-up: ## Attach shared LocalStack S3 to this run's Docker network (from BRINGUP_CONFIG network)
+	$(py313_require_config)
+	@NETWORK=$$($(BRINGUP_PYTHON) -c "import json; print(json.load(open('$(BRINGUP_CONFIG)'))['network'])") && \
+	  DEVSTACK_NETWORK="$$NETWORK" docker compose -f docker/py313/localstack/docker-compose.yml up -d
+
+py313-localstack-down: ## Stop shared LocalStack (keeps its volume; down -v drops data)
+	docker compose -f docker/py313/localstack/docker-compose.yml down
+
 py313-destroy: ## Remove only the Docker resources owned by the development environment, keep its directory (DRY_RUN=1, PURGE_DIR=1)
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/destroy_run.py --config "$(BRINGUP_CONFIG)" $(if $(DRY_RUN),--dry-run) $(if $(PURGE_DIR),--purge-dir)

@@ -125,7 +125,7 @@ with transaction.atomic():
         ('missing_client_id', 'post', 'google-oauth2', {k:v for k,v in data.items() if k != 'client_id'}, 400, 'invalid_request', 'client_id is required', False),
         ('nonexistent_client', 'post', 'google-oauth2', dict(data, client_id='lt02-absent-' + suffix), 400, 'invalid_client', 'lt02-absent-' + suffix + ' is not a valid client_id', True),
         ('confidential_client', 'post', 'google-oauth2', dict(data, client_id=fixtures['confidential'].client_id), 400, 'invalid_client', fixtures['confidential'].client_id + ' is not a public client', True),
-        ('invalid_scope', 'post', 'google-oauth2', dict(data, scope='lt02:never-configured'), 400, 'invalid_request', "'lt02:never-configured' is not a valid scope.", False),
+        ('invalid_scope', 'post', 'google-oauth2', dict(data, scope='lt02:never-configured'), 400, 'invalid_scope', 'Requested scope is not available to this client', True),
         ('unsupported_oauth1_backend', 'post', 'twitter', data, 400, 'invalid_request', 'twitter is not a supported provider', False),
         ('missing_backend', 'post', 'lt02-no-installed-backend', data, 404, None, None, False),
         ('get_method', 'get', 'google-oauth2', data, 400, 'invalid_request', 'Only POST requests allowed.', False),
