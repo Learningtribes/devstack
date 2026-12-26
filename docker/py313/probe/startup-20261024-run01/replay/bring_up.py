@@ -25,7 +25,7 @@ def script_stage(script, *arguments):
     return [sys.executable, '-B', str(HERE / script), *arguments]
 
 
-def stages(config_path, skip_unit_tests):
+def stages(config_path, skip_unit_tests, capture_post_acceptance=False, capture_label_prefix=None):
     config = str(config_path)
     plan = []
     if not skip_unit_tests:
@@ -41,6 +41,21 @@ def stages(config_path, skip_unit_tests):
              ('superuser', script_stage('ensure_superuser.py', '--config', config)),
              ('smoke', script_stage('smoke_http.py', '--config', config, 'smoke')),
              ('superuser-login', script_stage('smoke_http.py', '--config', config, 'superuser'))]
+    if capture_post_acceptance:
+        if not capture_label_prefix:
+            raise ValueError('capture_label_prefix required when capture_post_acceptance is True')
+        plan.append(
+            (
+                'post-acceptance',
+                script_stage(
+                    'capture_post_acceptance.py',
+                    '--config',
+                    config,
+                    '--label-prefix',
+                    capture_label_prefix,
+                ),
+            )
+        )
     return plan
 
 
@@ -71,14 +86,30 @@ def smoke_totals(root, suite, filename):
     return {'suite': suite, 'total': len(rows), 'failed': sum(1 for row in rows if row[1] != 'PASS')}
 
 
-def bring_up(config_path, skip_unit_tests=False, heartbeat_timeout=600):
+def bring_up(
+    config_path,
+    skip_unit_tests=False,
+    heartbeat_timeout=600,
+    capture_post_acceptance=False,
+):
     config = load_config(config_path)
+    capture_prefix = None
+    if capture_post_acceptance:
+        capture_prefix = '{}-bringup-{}'.format(
+            config['run_id'],
+            datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S'),
+        )
     root = run_root(config)
     logs = root / 'stage-logs'
     logs.mkdir(mode=0o755, exist_ok=False)
     started = datetime.datetime.now(datetime.timezone.utc).isoformat()
     results = []
-    for name, command in stages(Path(config_path).resolve(), skip_unit_tests):
+    for name, command in stages(
+        Path(config_path).resolve(),
+        skip_unit_tests,
+        capture_post_acceptance,
+        capture_prefix,
+    ):
         results.append(run_stage(name, command, config, logs, heartbeat_timeout))
         if results[-1]['rc']:
             break
@@ -113,8 +144,18 @@ def main():
     parser.add_argument('--config', required=True, type=Path)
     parser.add_argument('--skip-unit-tests', action='store_true', help='skip the replay unittest stage')
     parser.add_argument('--heartbeat-timeout', type=int, default=600, help='seconds to wait for LMS/CMS /heartbeat')
+    parser.add_argument(
+        '--capture-post-acceptance',
+        action='store_true',
+        help='after superuser login, run capture_post_acceptance.py (unique label prefix per run)',
+    )
     args = parser.parse_args()
-    outcome = bring_up(args.config, args.skip_unit_tests, args.heartbeat_timeout)
+    outcome = bring_up(
+        args.config,
+        args.skip_unit_tests,
+        args.heartbeat_timeout,
+        args.capture_post_acceptance,
+    )
     raise SystemExit(1 if outcome['status'] != 'PASS' else 0)
 
 

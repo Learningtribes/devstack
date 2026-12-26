@@ -99,12 +99,55 @@ acceptance. After browser authoring, `seed_rebuild_course_acceptance.py` assigns
 the named account a course-scoped instructor role (without Django staff or
 superuser access), enables the registered plugins, and enrolls the learner.
 `test_scorm_socket_runtime.py` then exercises routed multipart upload, role
-denials, ordinary learner SCORM commits and per-user state isolation.
+denials, ordinary learner SCORM commits and per-user state isolation. Execute it
+with `DJANGO_SETTINGS_MODULE=startup_cms` (not `startup_lms`) so Studio
+authoring and CMS handler HTTP see the same draft course tree.
 `probe_content_assets.py` covers real GridFS create/read/update/delete,
 sorting/pagination and MIME filtering. Capture persistence before restart with
 `snapshot_delivery_before_restart.py`; restart only the owned runtime services,
 then verify the persisted course/assets/learning state with
 `verify_delivery_after_restart.py`.
+If the acceptance course was authored without graded subsections (HTML/SCORM only), run
+`add_acceptance_graded_subsection.py` with `DJANGO_SETTINGS_MODULE=startup_lms` before the worker probe.
+`probe_worker_grades_runtime.py` (LMS, real Celery broker) dispatches
+`calculate_course_progress` and `recalculate_course_and_subsection_grades_for_user`,
+waits for worker results, and writes `worker-grades-probe-latest.json` under the run state
+directory. With `BRINGUP_WORKER_PROBE_COMPLETION_DATE=1` (default), it also marks subsection
+completions for `learner2`, runs `calculate_course_progress` on the worker to set
+`completion_date` (progress path), then temporarily switches the acceptance course to
+`minimum` completion rule and runs grade recalc on the same learner at full progress to
+exercise the grade-driven worker path when the acceptance course has graded
+subsections (`add_acceptance_graded_subsection.py` if the course is SCORM/HTML only).
+Recorded grade-path statuses include `ok` (completion_date set), `skipped_no_graded_subsections`,
+`ok_grade_worker_ran_live_progress_below_full`, and
+`ok_grade_worker_ran_completion_date_unset_at_full_progress` (worker ran; minimum rule +
+graded course without pass may leave completion_date unset even at live 100% progress).
+After changing acceptance course structure, re-run `snapshot_delivery_before_restart.py`
+so `course_blocks` in the delivery baseline matches Mongo.
+When the runtime uses a **live-mounted** Platform tree (`platform_mount: live`), restart LMS/CMS
+workers after Platform changes that affect Celery tasks or completion handlers
+(`restart.py --config ...`, or `make py313-status` bring-up's restart stage) before
+`probe_worker_grades_runtime.py`; otherwise workers keep stale task code and grade recalc may
+skip `CourseGradeFactory.update` / `COURSE_GRADE_CHANGED` completion sync.
+
+`capture_post_acceptance.py --config ... --label-prefix <unique>` runs HTTP smoke (host) plus
+milestone seed, `manage.py lms check` and `fail_old_tasks --dry-run` exit codes, delivery rebaseline
+(`BRINGUP_DELIVERY_BASELINE_REPLACE=1`) and verify (before Celery worker probes that mutate
+completion state), completion signal disconnect/reconnect, isolated Celery queue routing (+ idempotent progress/grade
+dispatches), F8-WORKER, optional LocalStack S3 roundtrip (`attach_localstack.py` first if
+`py313.localstack` is not on the run network), SCORM socket, GridFS assets and django-pyfs storage
+probes; outputs land in `evidence_dir`
+as `<prefix>-*.txt`. For a genuine restart persistence check, use
+`capture_delivery_restart_persistence.py --config ... --label-prefix <unique>` (rebaseline with
+replace, `restart.py`, verify) or manually `snapshot_delivery_before_restart.py` without replace,
+restart services, then `verify_delivery_after_restart.py`. `bring_up.py --capture-post-acceptance` (or `CAPTURE_POST_ACCEPTANCE=1 make py313-up`) appends that
+bundle as a final stage with label prefix `<run_id>-bringup-<UTC timestamp>` (one evidence capture
+per bring-up). On an existing run: `make py313-attach-localstack BRINGUP_CONFIG=...` then
+`make py313-capture-post-acceptance BRINGUP_CONFIG=... LABEL_PREFIX=<unique>`; delivery restart
+evidence uses `make py313-capture-delivery-restart ...`. Long-lived runs:
+`make py313-sync-startup BRINGUP_CONFIG=...` copies probe scripts into `/startup`.
+Gate 1 sampler (not the full 463-test suite): `make py313-browser-smoke BRINGUP_CONFIG=... LABEL=<unique>`
+requires Chrome and `py313-runs/e2e-browser/node_modules` (or `E2E_BROWSER_NODE_MODULES`).
 
 The whole sequence, plus course authoring, a superuser and an HTTP smoke, is automated by
 `new_run.py` and `bring_up.py` (`make py313-up`), with `status.py` and the operator teardown
@@ -117,7 +160,8 @@ It also supports CMS and explicit registered settings such as `startup_schema`.
 `run.py --config ... test cms <unique-label> <Django-test-selector>` runs a
 targeted CMS test with the Python 3.13 legacy nose adapter, the replay's isolated
 runtime, database and authenticated local Mongo test namespace. LMS tests use
-the same form with `lms`. The command and output are captured under the supplied
+the same form with `lms`. Tests run with `DJANGO_SETTINGS_MODULE=startup_lms` or
+`startup_cms` (bringup MySQL and URLconf), not `lms.envs.test`. The command and output are captured under the supplied
 unique label. The test adapter honors the replay's `BRINGUP_PLATFORM_ROOT` instead
 of depending on a platform source path from another container.
 `shell.py --config ... lms|cms` (or `make lms-shell` / `make cms-shell` /
