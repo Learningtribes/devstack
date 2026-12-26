@@ -1199,6 +1199,22 @@ def commits(config):
     return {key: config[key + '_commit'] for key in ('platform', 'devstack', 'theme')}
 
 
+def live_commits(config):
+    """Return the actual HEAD of each configured worktree, not the bring-up snapshot in config."""
+    heads = {}
+    for key in ('platform', 'devstack', 'theme'):
+        repo = config.get(key + '_repo')
+        if not repo:
+            continue
+        try:
+            head = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'],
+                                           text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            head = None
+        heads[key] = head
+    return heads
+
+
 def ownership(config):
     saved = read_json(Path(config['evidence_dir']) / 'config.json')
     if saved != config:
@@ -1267,7 +1283,8 @@ def capture(config, label, command, *, show_output=True, extra_env=None):
             command_text = command_text.replace(value, '<redacted>')
         record = {'start': start, 'end': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   'run_id': config['run_id'], 'configuration_sha256': config_hash(config),
-                  'commits': commits(config), 'command': json.loads(command_text), 'output': path.name, 'exit_code': result.returncode}
+                  'commits': commits(config), 'live_commits': live_commits(config),
+                  'command': json.loads(command_text), 'output': path.name, 'exit_code': result.returncode}
         with (root / 'commands.jsonl').open('a') as stream:
             stream.write(json.dumps(record, sort_keys=True) + '\n')
         (root / 'commands.jsonl').chmod(0o600)
