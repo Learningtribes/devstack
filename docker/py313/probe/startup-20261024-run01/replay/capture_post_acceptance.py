@@ -26,6 +26,7 @@ RUNTIME_PROBES = (
     ('delivery-verify', '/startup/verify_delivery_after_restart.py', 'startup_lms'),
     ('completion-signals', '/startup/probe_completion_signals_runtime.py', 'startup_lms'),
     ('celery-routing', '/startup/probe_celery_routing_runtime.py', 'startup_lms'),
+    ('celery-retry', '/startup/probe_celery_retry_runtime.py', 'startup_lms'),
     ('worker-grades', '/startup/probe_worker_grades_runtime.py', 'startup_lms'),
     (
         's3-localstack',
