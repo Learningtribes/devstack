@@ -92,9 +92,11 @@ class NewRunTests(unittest.TestCase):
 
     def test_theme_repo_flag_records_the_resolved_checkout_in_a_valid_config(self):
         theme = self.root / 'theme'
+        theme_head = git_repo(theme)
         (theme / 'lms/static').mkdir(parents=True)
         target, config = new_run.create_run(self.args(theme_repo=str(theme)))
         self.assertEqual(config['theme_repo'], str(theme.resolve()))
+        self.assertEqual(config['theme_commit'], theme_head)
         self.assertEqual(load_config(target)['theme_repo'], str(theme.resolve()))
 
     def test_theme_repo_must_look_like_a_theme_checkout(self):
@@ -172,6 +174,7 @@ class NewRunTests(unittest.TestCase):
     def test_main_prints_only_the_config_path_on_stdout_and_no_secret_material(self):
         out, err = io.StringIO(), io.StringIO()
         theme = self.root / 'theme-main'
+        git_repo(theme)
         (theme / 'lms/static').mkdir(parents=True)
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             new_run.main(['--run-id', 'master313y', '--lms-port', '18100', '--cms-port', '18110',
