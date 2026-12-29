@@ -105,7 +105,8 @@ def build_config(args, root, platform_commit, devstack_commit, subnet):
         'run_id': run_id, 'evidence_dir': str(root / 'evidence'), 'export_dir': str(root / 'export'),
         'platform_repo': args.platform_repo, 'platform_commit': platform_commit,
         'devstack_repo': args.devstack_repo, 'devstack_commit': devstack_commit,
-        'theme_commit': example['theme_commit'],
+        'theme_commit': (clean_head(args.theme_repo, None, 'Theme')
+                         if getattr(args, 'theme_repo', None) else example['theme_commit']),
         'runtime_container': run_id + '-runtime', 'runtime_volume': run_id + '-runtime-data',
         'network': run_id + '-network', 'network_subnet': subnet,
         'lms_port': args.lms_port, 'cms_port': args.cms_port,

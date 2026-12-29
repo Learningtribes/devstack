@@ -326,10 +326,11 @@ py313-new-run: ## Create a new Python 3.13 run directory and config; prints the 
 	$(py313_require_new_run)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)
 
-py313-up: ## Create a run and bring up the complete local LMS/Studio environment (same variables as py313-new-run; SKIP_UNIT_TESTS=1)
+py313-up: ## Create a run and bring up the complete local LMS/Studio environment (same variables as py313-new-run; SKIP_UNIT_TESTS=1; CAPTURE_POST_ACCEPTANCE=1 appends capture_post_acceptance)
 	$(py313_require_new_run)
 	@CONFIG=$$($(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/new_run.py $(BRINGUP_NEW_RUN_ARGS)) && \
-	  $(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/bring_up.py --config "$$CONFIG" $(if $(SKIP_UNIT_TESTS),--skip-unit-tests)
+	  $(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/bring_up.py --config "$$CONFIG" $(if $(SKIP_UNIT_TESTS),--skip-unit-tests) \
+	  $(if $(CAPTURE_POST_ACCEPTANCE),--capture-post-acceptance)
 
 py313-dev-up: RUN_ID ?= $(BRINGUP_DEV_RUN_ID)
 py313-dev-up: LMS_PORT ?= 18000
@@ -391,6 +392,31 @@ py313-restart: ## Restart LMS and Studio of the development environment so they 
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/restart.py --config "$(BRINGUP_CONFIG)"
 
+py313-attach-localstack: ## Connect py313.localstack to this run's network if not already attached
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/attach_localstack.py --config "$(BRINGUP_CONFIG)"
+
+py313-capture-post-acceptance: ## Run Gate 3 post-acceptance probes (LABEL_PREFIX=<unique> required; SKIP_SMOKE=1 optional)
+	$(py313_require_config)
+	@test -n "$(LABEL_PREFIX)" || { echo "set LABEL_PREFIX to a unique evidence label stem" >&2; exit 2; }
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/capture_post_acceptance.py --config "$(BRINGUP_CONFIG)" \
+	  --label-prefix "$(LABEL_PREFIX)" $(if $(SKIP_SMOKE),--skip-smoke)
+
+py313-capture-delivery-restart: ## Rebaseline delivery, restart runtime, verify persistence (LABEL_PREFIX=<unique> required)
+	$(py313_require_config)
+	@test -n "$(LABEL_PREFIX)" || { echo "set LABEL_PREFIX to a unique evidence label stem" >&2; exit 2; }
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/capture_delivery_restart_persistence.py --config "$(BRINGUP_CONFIG)" \
+	  --label-prefix "$(LABEL_PREFIX)"
+
+py313-sync-startup: ## Copy probe scripts from the Devstack checkout into the runtime /startup (live runs)
+	$(py313_require_config)
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/sync_startup_to_runtime.py --config "$(BRINGUP_CONFIG)"
+
+py313-browser-smoke: ## Minimal Playwright Studio+LMS login smoke (LABEL=<unique> required; needs e2e-browser node_modules)
+	$(py313_require_config)
+	@test -n "$(LABEL)" || { echo "set LABEL to a unique evidence label" >&2; exit 2; }
+	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/capture_browser_smoke.py --config "$(BRINGUP_CONFIG)" --label "$(LABEL)"
+
 py313-rebuild-assets: ## Rebuild XModule + Sass/webpack into the Platform tree (no collectstatic; then py313-restart)
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/rebuild.py --config "$(BRINGUP_CONFIG)" assets
@@ -426,6 +452,14 @@ py313-shell-cms: ## Shell in the run's runtime with CMS settings (works for any 
 py313-status: ## Show container states, ports and heartbeats of the development environment
 	$(py313_require_config)
 	@$(BRINGUP_PYTHON) $(BRINGUP_REPLAY)/status.py --config "$(BRINGUP_CONFIG)"
+
+py313-localstack-up: ## Attach shared LocalStack S3 to this run's Docker network (from BRINGUP_CONFIG network)
+	$(py313_require_config)
+	@NETWORK=$$($(BRINGUP_PYTHON) -c "import json; print(json.load(open('$(BRINGUP_CONFIG)'))['network'])") && \
+	  DEVSTACK_NETWORK="$$NETWORK" docker compose -f docker/py313/localstack/docker-compose.yml up -d
+
+py313-localstack-down: ## Stop shared LocalStack (keeps its volume; down -v drops data)
+	docker compose -f docker/py313/localstack/docker-compose.yml down
 
 py313-destroy: ## Remove only the Docker resources owned by the development environment, keep its directory (DRY_RUN=1, PURGE_DIR=1)
 	$(py313_require_config)

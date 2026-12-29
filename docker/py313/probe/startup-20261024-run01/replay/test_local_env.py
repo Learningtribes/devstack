@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -91,9 +92,11 @@ class NewRunTests(unittest.TestCase):
 
     def test_theme_repo_flag_records_the_resolved_checkout_in_a_valid_config(self):
         theme = self.root / 'theme'
+        theme_head = git_repo(theme)
         (theme / 'lms/static').mkdir(parents=True)
         target, config = new_run.create_run(self.args(theme_repo=str(theme)))
         self.assertEqual(config['theme_repo'], str(theme.resolve()))
+        self.assertEqual(config['theme_commit'], theme_head)
         self.assertEqual(load_config(target)['theme_repo'], str(theme.resolve()))
 
     def test_theme_repo_must_look_like_a_theme_checkout(self):
@@ -171,6 +174,7 @@ class NewRunTests(unittest.TestCase):
     def test_main_prints_only_the_config_path_on_stdout_and_no_secret_material(self):
         out, err = io.StringIO(), io.StringIO()
         theme = self.root / 'theme-main'
+        git_repo(theme)
         (theme / 'lms/static').mkdir(parents=True)
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             new_run.main(['--run-id', 'master313y', '--lms-port', '18100', '--cms-port', '18110',
@@ -232,6 +236,11 @@ class BringUpTests(LocalRunFixture):
     def test_stage_order_matches_the_documented_sequence_and_can_skip_unit_tests(self):
         self.assertEqual([name for name, _ in bring_up.stages(self.config_path, False)], self.NAMES)
         self.assertEqual([name for name, _ in bring_up.stages(self.config_path, True)], self.NAMES[1:])
+        optional = [name for name, _ in bring_up.stages(
+            self.config_path, False, capture_post_acceptance=True, capture_label_prefix='run-bringup',
+        )]
+        self.assertEqual(optional[:-1], self.NAMES)
+        self.assertEqual(optional[-1], 'post-acceptance')
         commands = dict(bring_up.stages(self.config_path, False))
         self.assertEqual(commands['create'][-3:], ['--config', str(self.config_path), 'create'])
         self.assertTrue(commands['schema'][2].endswith('replay_after_install.py'))
@@ -483,6 +492,38 @@ class SuperuserRuntimeTests(unittest.TestCase):
         import ensure_superuser
         self.assertEqual(ensure_superuser.SCRIPT, '/startup/replay/superuser_runtime.py')
         self.assertTrue((HERE / 'superuser_runtime.py').is_file())
+
+
+class CaptureDeliveryRestartTests(unittest.TestCase):
+    def test_rejects_invalid_label_prefix_characters(self):
+        import capture_delivery_restart_persistence as module
+        with patch.object(sys, 'argv', ['capture_delivery_restart_persistence.py',
+                                        '--config', '/tmp/config.json',
+                                        '--label-prefix', 'bad prefix']):
+            with self.assertRaises(SystemExit):
+                module.main()
+
+
+class AttachLocalstackTests(LocalRunFixture):
+    def argv(self):
+        return ['attach_localstack.py', '--config', str(self.config_path)]
+
+    def test_exits_when_localstack_container_is_missing(self):
+        import attach_localstack as module
+        with patch.object(sys, 'argv', self.argv()), patch.object(module, 'ownership'), \
+             patch.object(module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaises(SystemExit):
+                module.main()
+
+    def test_no_connect_when_already_attached(self):
+        import attach_localstack as module
+        with patch.object(sys, 'argv', self.argv()), patch.object(module, 'ownership'), \
+             patch.object(module, 'attached', return_value=True), \
+             patch.object(module.subprocess, 'run') as run, \
+             contextlib.redirect_stdout(io.StringIO()) as out:
+            module.main()
+            run.assert_not_called()
+            self.assertIn('already on', out.getvalue())
 
 
 if __name__ == '__main__':

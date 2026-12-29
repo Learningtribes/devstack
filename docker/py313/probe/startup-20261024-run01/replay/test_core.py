@@ -1011,6 +1011,28 @@ class ContractTests(unittest.TestCase):
         self.assertIn('<redacted>', (outputs / 'mutation.txt').read_text())
         self.assertEqual(len((outputs / 'commands.jsonl').read_text().splitlines()), 1)
 
+    def test_capture_records_live_worktree_heads_separately_from_pinned_commits(self):
+        Path(self.config['evidence_dir']).mkdir()
+        self.config['theme_repo'] = str(self.root / 'theme')
+        Path(self.config['theme_repo']).mkdir()
+        expected = {}
+        for key in ('platform', 'devstack', 'theme'):
+            repo = Path(self.config[key + '_repo'])
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.email', 'test@example.com'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'config', 'user.name', 'Test'], check=True)
+            (repo / 'file.txt').write_text(key)
+            subprocess.run(['git', '-C', str(repo), 'add', 'file.txt'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'commit', '-q', '-m', 'init'], check=True)
+            expected[key] = subprocess.check_output(
+                ['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+        with contextlib.redirect_stdout(io.StringIO()):
+            capture(self.config, 'heads', [sys.executable, '-c', 'print("ok")'])
+        record = json.loads((Path(self.config['evidence_dir']) / 'commands.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(record['commits'], {key: self.config[key + '_commit']
+                                             for key in ('platform', 'devstack', 'theme')})
+        self.assertEqual(record['live_commits'], expected)
+
     def test_install_captures_installed_identity_after_install(self):
         with patch.object(replay_run, 'ownership') as ownership, \
              patch.object(replay_run, 'verify_prepared_export') as verify_export, \

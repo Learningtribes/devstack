@@ -27,6 +27,9 @@ first failing stage; per-stage logs and durations are in `<run>/stage-logs/`, th
 - Run-scoped acceptance identities (staff, learner, ...): `<run>/private/acceptance.json`, mode 600.
 - `make lms-shell BRINGUP_CONFIG=<run>/config.json` (also `cms-shell`, `studio-shell`).
 - `make py313-status BRINGUP_CONFIG=...` shows container states, ports and heartbeats.
+- `make py313-localstack-up BRINGUP_CONFIG=...` starts shared LocalStack on that run's Docker network
+  (required before `services` when discovery/xqueue/certs need S3; defaults in the README LocalStack
+  section used `DEVSTACK_NETWORK` manually).
 - `make py313-destroy BRINGUP_CONFIG=...` is an explicit operator teardown, separate from the replay
   stages (which never clean up): it removes only the containers, volumes and network named in that
   config that carry its `py313.replay.config` ownership label, and keeps the run directory

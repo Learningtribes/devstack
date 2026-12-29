@@ -13,6 +13,16 @@ from http_client import credentials, login_cms, run_root
 
 IDS_FILE = 'acceptance-course.json'
 SEED_SCRIPT = '/startup/seed_rebuild_course_acceptance.py'
+GRADED_SUBSECTION_NAME = 'Acceptance graded subsection'
+GRADED_PROBLEM_XML = """<problem display_name="Acceptance graded problem">
+<multiplechoiceresponse>
+  <p>Select the correct answer.</p>
+  <choicegroup type="MultipleChoice">
+    <choice correct="true">correct</choice>
+    <choice correct="false">incorrect</choice>
+  </choicegroup>
+</multiplechoiceresponse>
+</problem>"""
 
 
 def display_name(config):
@@ -48,9 +58,20 @@ def build_course(config):
     sequential = add(chapter, 'sequential', 'Subsection 1')
     vertical = add(sequential, 'vertical', 'Unit 1')
     html = add(vertical, 'html', 'Text 1')
+    graded_sequential = add(chapter, 'sequential', GRADED_SUBSECTION_NAME)
+    graded_vertical = add(graded_sequential, 'vertical', 'Acceptance graded unit')
+    graded_problem = add(graded_vertical, 'problem', 'Acceptance graded problem')
     for label, path, payload in [
             ('save html', '/xblock/' + html, {'data': '<p>%s</p>' % html_marker(config), 'metadata': {}}),
-            ('publish unit', '/xblock/' + vertical, {'publish': 'make_public'})]:
+            ('publish html unit', '/xblock/' + vertical, {'publish': 'make_public'}),
+            ('graded subsection settings', '/xblock/' + graded_sequential, {
+                'metadata': {'graded': True, 'format': 'Homework'},
+            }),
+            ('save graded problem', '/xblock/' + graded_problem, {
+                'data': GRADED_PROBLEM_XML,
+                'metadata': {'display_name': 'Acceptance graded problem', 'graded': True},
+            }),
+            ('publish graded unit', '/xblock/' + graded_vertical, {'publish': 'make_public'})]:
         status, _, body = client.req('POST', path, json_body=payload)
         print(label, status)
         if status != 200:
@@ -65,8 +86,17 @@ def build_course(config):
     print('release course', status)
     if status != 200:
         raise SystemExit('Releasing the course failed: HTTP %s' % status)
-    ids = {'course_key': key, 'course_usage': course_usage, 'chapter': chapter, 'sequential': sequential,
-           'vertical': vertical, 'html': html}
+    ids = {
+        'course_key': key,
+        'course_usage': course_usage,
+        'chapter': chapter,
+        'sequential': sequential,
+        'vertical': vertical,
+        'html': html,
+        'graded_sequential': graded_sequential,
+        'graded_vertical': graded_vertical,
+        'graded_problem': graded_problem,
+    }
     target = run_root(config) / IDS_FILE
     with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), 'w') as stream:
         stream.write(json.dumps(ids, indent=2, sort_keys=True) + '\n')

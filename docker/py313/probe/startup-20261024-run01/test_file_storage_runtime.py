@@ -1,4 +1,8 @@
 """Verify the genuine File service provider and persisted local storage."""
+import django
+
+django.setup()
+
 from importlib.metadata import distributions
 
 from djpyfs import djpyfs
